@@ -7,6 +7,8 @@ import {
   http,
   parseEther,
   formatEther,
+  decodeEventLog,
+  toEventSelector,
   type Address,
   type Hex,
 } from 'viem';
@@ -121,17 +123,17 @@ export async function isOutbid(cca: Address, bidId: bigint) {
 /// bid was still fully filled, and the block at which it was first outbid (0 when never outbid).
 export async function settlementHints(cca: Address, bidId: bigint, fromBlock?: bigint) {
   const bid = await getBid(cca, bidId);
-  const latest = await publicClient.getBlockNumber();
   const start = fromBlock ?? (bid.startBlock > 5_000n ? bid.startBlock - 5_000n : 0n);
 
-  const logs = await publicClient.getLogs({
-    address: cca, abi: CCA_ABI, eventName: 'CheckpointUpdated',
-    fromBlock: start, toBlock: latest,
-  } as Parameters<typeof publicClient.getLogs>[0]);
-
+  const logs = await publicClient.getLogs({ address: cca, fromBlock: start, toBlock: 'latest' });
+  const checkpointEvent = CCA_ABI.find((x) => x.type === 'event' && x.name === 'CheckpointUpdated')!;
+  const checkpointTopic = toEventSelector(checkpointEvent);
   const checkpoints = logs
-    .map((l) => (l as { args?: { blockNumber: bigint; clearingPriceQ96: bigint } }).args)
-    .filter((a): a is { blockNumber: bigint; clearingPriceQ96: bigint } => !!a)
+    .filter((l) => l.topics[0] === checkpointTopic)
+    .map((l) => {
+      const { args } = decodeEventLog({ abi: CCA_ABI, data: l.data, topics: l.topics });
+      return args as { blockNumber: bigint; clearingPriceQ96: bigint };
+    })
     .sort((a, b) => (a.blockNumber < b.blockNumber ? -1 : 1));
 
   // `lastFullyFilledCheckpointBlock` must be a checkpoint where the bid was still fully filled,
@@ -144,18 +146,12 @@ export async function settlementHints(cca: Address, bidId: bigint, fromBlock?: b
     if (cp.clearingPriceQ96 < bid.maxPrice) {
       // still fully filled here: a valid `lastFullyFilled` candidate
       lastFullyFilled = cp.blockNumber;
-    } else if (outbidBlock === 0n) {
-      // first checkpoint at/above the bid price: this is the outbid block
+    } else if (cp.clearingPriceQ96 > bid.maxPrice && outbidBlock === 0n) {
+      // CCA requires the outbid checkpoint to be STRICTLY above the bid price, with the
+      // previous checkpoint at or below it. Equality is the partial-fill checkpoint, not outbid.
       outbidBlock = cp.blockNumber;
       break;
     }
-  }
-
-  // The CCA requires lastFullyFilled's successor to be the outbid checkpoint. If we have no later
-  // fully-filled checkpoint before the outbid point, fall back to the bid's start block.
-  const nextAfter = checkpoints.find((c) => c.blockNumber > lastFullyFilled);
-  if (outbidBlock === 0n || !nextAfter || nextAfter.blockNumber !== outbidBlock) {
-    lastFullyFilled = bid.startBlock;
   }
 
   return { lastFullyFilled, outbidBlock, bid };

@@ -4,6 +4,8 @@
 // Fixture: 1 auction, 3 bids, 2 listings, 1 purchase, 1 exit + finalize.
 // Usage: node src/e2e.ts <auction> <registry> [outFile]
 import fs from 'node:fs';
+import path from 'node:path';
+import { decodeEventLog, toEventSelector } from 'viem';
 import {
   wallet,
   REGISTRY_ABI,
@@ -28,6 +30,7 @@ if (!auctionArg || !registryArg) {
 const auction = auctionArg as Address;
 const registry = registryArg as Address;
 const outFile = outArg ?? 'deployments/sepolia.json';
+const resume = process.env.RESUME === '1';
 
 const { account, client } = wallet();
 const txs: Record<string, string> = {};
@@ -64,32 +67,43 @@ while (block < start) {
 
 // ---------------------------------------------------------------- 3 bids (2 via claims, 1 rival)
 // Bid A: claim, low price -> will be outbid
-await send('bidA_createClaim', () =>
-  client.writeContract({
-    address: registry, abi: REGISTRY_ABI, functionName: 'createPodAndBid',
-    args: [auction, 1_000_000_000_000_000n, 1_000_000_000_000_000n, '0x'], value: 1_000_000_000_000_000n,
-    gas: 5_000_000n,
-  }));
+if (!resume || (await getClaim(registry, 1n)).state === 0) {
+  await send('bidA_createClaim', () =>
+    client.writeContract({
+      address: registry, abi: REGISTRY_ABI, functionName: 'createPodAndBid',
+      args: [auction, 1_000_000_000_000_000n, 1_000_000_000_000_000n, '0x'], value: 1_000_000_000_000_000n,
+      gas: 5_000_000n,
+    }));
+} else {
+  log('e2e', 'resume: claim A already exists');
+}
 
 // Bid B: claim, higher price -> should survive above the clearing price
-await send('bidB_createClaim', () =>
-  client.writeContract({
-    address: registry, abi: REGISTRY_ABI, functionName: 'createPodAndBid',
-    args: [auction, 3_000_000_000_000_000n, 1_000_000_000_000_000n, '0x'], value: 1_000_000_000_000_000n,
-    gas: 5_000_000n,
-  }));
+if (!resume || (await getClaim(registry, 2n)).state === 0) {
+  await send('bidB_createClaim', () =>
+    client.writeContract({
+      address: registry, abi: REGISTRY_ABI, functionName: 'createPodAndBid',
+      args: [auction, 3_000_000_000_000_000n, 1_000_000_000_000_000n, '0x'], value: 1_000_000_000_000_000n,
+      gas: 5_000_000n,
+    }));
+} else {
+  log('e2e', 'resume: claim B already exists');
+}
 
 // Bid C: rival bid straight on the CCA (no claim), from its OWN wallet when provided.
 // The rival is what pushes the clearing price up so bids A/B go outbid — the listing trigger.
 const rivalPk = process.env.RIVAL_PRIVATE_KEY;
-let rivalAddress = account.address;
-if (rivalPk) {
-  const rival = wallet('RIVAL_PRIVATE_KEY');
-  rivalAddress = rival.account.address;
+const rival = rivalPk ? wallet('RIVAL_PRIVATE_KEY') : null;
+let rivalAddress = rival?.account.address ?? account.address;
+if (rival) {
   if (rivalAddress === account.address) throw new Error('RIVAL_PRIVATE_KEY equals PRIVATE_KEY');
   log('e2e', 'rival wallet', { address: rivalAddress });
+}
+if (resume) {
+  log('e2e', 'resume: bid C already submitted');
+} else if (rivalPk) {
   await send('bidC_submitBid', () =>
-    rival.client.writeContract({
+    rival!.client.writeContract({
       address: auction, abi: SUBMIT_BID_ABI,
       functionName: 'submitBid',
       args: [5_000_000_000_000_000n, 2_000_000_000_000_000n, rivalAddress, '0x'],
@@ -114,14 +128,18 @@ await sleep(1000);
 // Reading podOf() immediately after broadcast can hit a not-yet-visible state, and the event is the
 // authoritative record anyway.
 const created = await publicClient.getLogs({
-  address: registry, abi: REGISTRY_ABI, eventName: 'PodAndBidCreated',
-  fromBlock: start > 100n ? start - 100n : 0n, toBlock: await publicClient.getBlockNumber(),
-} as Parameters<typeof publicClient.getLogs>[0]);
-
+  address: registry,
+  fromBlock: start > 100n ? start - 100n : 0n,
+  toBlock: await publicClient.getBlockNumber(),
+});
+const podEvent = REGISTRY_ABI.find((x) => x.type === 'event' && x.name === 'PodAndBidCreated')!;
+const podTopic = toEventSelector(podEvent);
 const bidByToken = new Map<string, bigint>();
 for (const l of created) {
-  const args = (l as { args?: { tokenId: bigint; bidId: bigint } }).args;
-  if (args) bidByToken.set(args.tokenId.toString(), args.bidId);
+  if (l.topics[0] !== podTopic) continue;
+  const { args } = decodeEventLog({ abi: REGISTRY_ABI, data: l.data, topics: l.topics });
+  const createdArgs = args as { tokenId: bigint; bidId: bigint };
+  bidByToken.set(createdArgs.tokenId.toString(), createdArgs.bidId);
 }
 const bidA = bidByToken.get('1');
 const bidB = bidByToken.get('2');
@@ -142,24 +160,54 @@ if (block >= end) {
 
 const askA = 400_000_000_000_000n;
 const askB = 800_000_000_000_000n;
-await send('listA_midAuction', () => client.writeContract({ address: registry, abi: REGISTRY_ABI, functionName: 'list', args: [1n, askA] }));
-await send('listB_midAuction', () => client.writeContract({ address: registry, abi: REGISTRY_ABI, functionName: 'list', args: [2n, askB] }));
+const claimABeforeList = await getClaim(registry, 1n);
+const claimBBeforeList = await getClaim(registry, 2n);
+const ownerABeforeList = await publicClient.readContract({ address: registry, abi: REGISTRY_ABI, functionName: 'ownerOf', args: [1n] });
+if ((!resume || !claimABeforeList.listed) && ownerABeforeList === account.address) {
+  await send('listA_midAuction', () => client.writeContract({ address: registry, abi: REGISTRY_ABI, functionName: 'list', args: [1n, askA] }));
+}
+if ((!resume || !claimBBeforeList.listed) && await publicClient.readContract({ address: registry, abi: REGISTRY_ABI, functionName: 'ownerOf', args: [2n] }) === account.address) {
+  await send('listB_midAuction', () => client.writeContract({ address: registry, abi: REGISTRY_ABI, functionName: 'list', args: [2n, askB] }));
+}
 
 const buyerPk = process.env.BUYER_PRIVATE_KEY;
 if (!buyerPk) {
   log('e2e', 'BUYER_PRIVATE_KEY missing — skipping the purchase step');
 } else {
   const buyer = wallet('BUYER_PRIVATE_KEY');
-  await send('buyClaimA_midAuction', () =>
-    buyer.client.writeContract({
-      address: registry, abi: REGISTRY_ABI, functionName: 'buyBidClaim', args: [1n, askA], value: askA,
-    }));
+  const currentOwner = await publicClient.readContract({ address: registry, abi: REGISTRY_ABI, functionName: 'ownerOf', args: [1n] });
+  if (!resume || currentOwner === account.address) {
+    await send('buyClaimA_midAuction', () =>
+      buyer.client.writeContract({
+        address: registry, abi: REGISTRY_ABI, functionName: 'buyBidClaim', args: [1n, askA], value: askA,
+      }));
+  } else {
+    log('e2e', 'resume: claim A already purchased');
+  }
   const newOwner = await publicClient.readContract({ address: registry, abi: REGISTRY_ABI, functionName: 'ownerOf', args: [1n] });
   log('e2e', 'claim 1 traded mid-auction', { newOwner, seller: account.address, sameWallet: newOwner === account.address });
 }
 
-// prove the auction had NOT ended when the trade happened
-const tradeBlock = await publicClient.getBlockNumber();
+// Prove the auction had NOT ended when the trade happened. On resume, recover the block from the
+// ClaimPurchased event instead of using the current block.
+let tradeBlock = await publicClient.getBlockNumber();
+if (txs.buyClaimA_midAuction) {
+  tradeBlock = (await publicClient.getTransactionReceipt({ hash: txs.buyClaimA_midAuction as `0x${string}` })).blockNumber;
+} else {
+  const purchaseEvent = REGISTRY_ABI.find((x) => x.type === 'event' && x.name === 'ClaimPurchased')!;
+  const purchaseTopic = toEventSelector(purchaseEvent);
+  const purchaseLogs = await publicClient.getLogs({
+    address: registry, fromBlock: start > 100n ? start - 100n : 0n, toBlock: 'latest',
+  });
+  for (const l of purchaseLogs) {
+    if (l.topics[0] !== purchaseTopic) continue;
+    const { args } = decodeEventLog({ abi: REGISTRY_ABI, data: l.data, topics: l.topics });
+    if ((args as { tokenId: bigint }).tokenId === 1n) {
+      tradeBlock = l.blockNumber;
+      break;
+    }
+  }
+}
 log('e2e', 'trade block vs endBlock', { tradeBlock: tradeBlock.toString(), end: end.toString(), midAuction: tradeBlock < end });
 
 // ---------------------------------------------------------------- wait for the auction to end
@@ -237,6 +285,7 @@ const record = {
   auctionWindow: { start: Number(start), end: Number(end), claimBlock: Number(claimBlock) },
   bids: { A: Number(bidA), B: Number(bidB) },
   asks: { A: eth(askA), B: eth(askB) },
+  tradeProof: { tradeBlock: Number(tradeBlock), endBlock: Number(end), midAuction: tradeBlock < end },
   txExplorer: Object.fromEntries(
     Object.entries(txs).map(([k, v]) => [k, `https://sepolia.etherscan.io/tx/${v}`]),
   ),
@@ -244,7 +293,7 @@ const record = {
   at: new Date().toISOString(),
 };
 
-fs.mkdirSync('deployments', { recursive: true });
+fs.mkdirSync(path.dirname(outFile), { recursive: true });
 fs.writeFileSync(outFile, JSON.stringify(record, null, 2));
 log('e2e', `wrote ${outFile}`, { txCount: Object.keys(txs).length });
 void getBid;

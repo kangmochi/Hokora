@@ -1,0 +1,191 @@
+{
+  "network": "sepolia",
+  "chainId": 11155111,
+  "contracts": {
+    "factory": "0xd530740eF655684c6F68816406Bd11a7Ff9Aa447",
+    "registry": "0xB21F6C0dA9eACCec14C47101C74a30A0B32682D3",
+    "podImplementation": "0x37B013aae506d7D28c89B566B1ccf55E125Ff77a",
+    "demoToken": "0xD64607D2fBC8B4761F04964C18850CB8D5B1d732",
+    "auction": "0x6a8ACEa22D75BBEB7CC5CFa73140f9f6952a3289"
+  },
+  "participants": {
+    "deployer": "0xE31f2ce6f2e3F483fF704fbA5aba3D9765c0485d",
+    "seller": "0xE31f2ce6f2e3F483fF704fbA5aba3D9765c0485d",
+    "buyer": "0x352F4a732f4B479b2C3f769EB3f9f2cb388729c5",
+    "rival": "0x24b8d91dc23eA018DF8E8b6B3DE188167443e9de"
+  },
+  "auctionWindow": {
+    "startBlock": 12267450,
+    "endBlock": 12267490,
+    "claimBlock": 12267495
+  },
+  "bids": {
+    "A": 0,
+    "B": 1,
+    "C": 2
+  },
+  "asks": {
+    "A": "0.0004 ETH",
+    "B": "0.0008 ETH"
+  },
+  "tradeProof": {
+    "tradeBlock": 12267473,
+    "endBlock": 12267490,
+    "midAuction": true,
+    "buyer": "0x352F4a732f4B479b2C3f769EB3f9f2cb388729c5",
+    "seller": "0xE31f2ce6f2e3F483fF704fbA5aba3D9765c0485d",
+    "sameWallet": false
+  },
+  "settlementProof": {
+    "claimA": {
+      "pod": "0x43ee092E680Cc75c10CB5243278A6F31aDc7C2fe",
+      "state": 3,
+      "stateName": "Settled"
+    },
+    "claimB": {
+      "pod": "0xEDF692a34fE85752D61E9AEE05ed57d0202aBBe9",
+      "state": 3,
+      "stateName": "Settled"
+    },
+    "buyerDemoTokenBalance": "27027027027027027027027",
+    "sellerDemoTokenBalance": "27027027027027027027027"
+  },
+  "transactions": {
+    "deploy_factory": {
+      "hash": "0x078ad201b131fd01c5e9b31cf78cf3e4b0958556e4ef0bd41818be140aa2e976",
+      "blockNumber": 12267444,
+      "status": "success",
+      "link": "https://sepolia.etherscan.io/tx/0x078ad201b131fd01c5e9b31cf78cf3e4b0958556e4ef0bd41818be140aa2e976"
+    },
+    "deploy_demoToken": {
+      "hash": "0xc7d2efb8f95f8fe4017027f23db7ade5230a9d584055c3283c090ee7d3f51ac9",
+      "blockNumber": 12267445,
+      "status": "success",
+      "link": "https://sepolia.etherscan.io/tx/0xc7d2efb8f95f8fe4017027f23db7ade5230a9d584055c3283c090ee7d3f51ac9"
+    },
+    "mint_demoToken": {
+      "hash": "0x7419257852250b4facb06776b5a6b25f72627a50dc79ed6a65887075e251bd59",
+      "blockNumber": 12267446,
+      "status": "success",
+      "link": "https://sepolia.etherscan.io/tx/0x7419257852250b4facb06776b5a6b25f72627a50dc79ed6a65887075e251bd59"
+    },
+    "approve_demoToken": {
+      "hash": "0xc4fef021aa89364082a87478dee960f0933035731191b5452286043f38afaf5c",
+      "blockNumber": 12267447,
+      "status": "success",
+      "link": "https://sepolia.etherscan.io/tx/0xc4fef021aa89364082a87478dee960f0933035731191b5452286043f38afaf5c"
+    },
+    "create_auction": {
+      "hash": "0x2e020825fa7809194f6332ec6c7464a203ae567f500bdd4e7f781769ca6cca56",
+      "blockNumber": 12267448,
+      "status": "success",
+      "link": "https://sepolia.etherscan.io/tx/0x2e020825fa7809194f6332ec6c7464a203ae567f500bdd4e7f781769ca6cca56"
+    },
+    "fund_auction": {
+      "hash": "0xb4ccc29d5cd7844dd5c7cad944f3263de377131912b7ed512d941d74e32f3acb",
+      "blockNumber": 12267449,
+      "status": "success",
+      "link": "https://sepolia.etherscan.io/tx/0xb4ccc29d5cd7844dd5c7cad944f3263de377131912b7ed512d941d74e32f3acb"
+    },
+    "onTokensReceived": {
+      "hash": "0x46730a7514e64a8f04bb19d5c3cf2d71dcce78879f664509d34a1ab67bcf6fb5",
+      "blockNumber": 12267450,
+      "status": "success",
+      "link": "https://sepolia.etherscan.io/tx/0x46730a7514e64a8f04bb19d5c3cf2d71dcce78879f664509d34a1ab67bcf6fb5"
+    },
+    "bidA_createClaim": {
+      "hash": "0x81fbc8c3886693767d1a31a5779cecb1d30b7aac28aabf8f78e870c9ebe693d7",
+      "blockNumber": 12267453,
+      "status": "success",
+      "link": "https://sepolia.etherscan.io/tx/0x81fbc8c3886693767d1a31a5779cecb1d30b7aac28aabf8f78e870c9ebe693d7"
+    },
+    "bidB_createClaim": {
+      "hash": "0x26bb058cc7063d671f5230e885ec16e41e3bdf6b2ca264a730deaf26541f4606",
+      "blockNumber": 12267454,
+      "status": "success",
+      "link": "https://sepolia.etherscan.io/tx/0x26bb058cc7063d671f5230e885ec16e41e3bdf6b2ca264a730deaf26541f4606"
+    },
+    "bidC_submitBid": {
+      "hash": "0x6bd9714c934e0a4767eecadd1a717089ddae536dc695aea77435a1628dcc7274",
+      "blockNumber": 12267455,
+      "status": "success",
+      "link": "https://sepolia.etherscan.io/tx/0x6bd9714c934e0a4767eecadd1a717089ddae536dc695aea77435a1628dcc7274"
+    },
+    "listA_midAuction": {
+      "hash": "0xfb82e76de55ccda6c8ca97bc93c2a6b96a62795381345dced670c1f5b7505c7a",
+      "blockNumber": 12267471,
+      "status": "success",
+      "link": "https://sepolia.etherscan.io/tx/0xfb82e76de55ccda6c8ca97bc93c2a6b96a62795381345dced670c1f5b7505c7a"
+    },
+    "listB_midAuction": {
+      "hash": "0xcf029f6eb5bdd3a12cfd60fbf1092e73346e165fed5a9ab89d1a45db8046f76c",
+      "blockNumber": 12267472,
+      "status": "success",
+      "link": "https://sepolia.etherscan.io/tx/0xcf029f6eb5bdd3a12cfd60fbf1092e73346e165fed5a9ab89d1a45db8046f76c"
+    },
+    "buyClaimA_midAuction": {
+      "hash": "0x1640ec84f83c4b97aaf1d44a5b979e8115c3ccd4803917528ec33024f936b717",
+      "blockNumber": 12267473,
+      "status": "success",
+      "link": "https://sepolia.etherscan.io/tx/0x1640ec84f83c4b97aaf1d44a5b979e8115c3ccd4803917528ec33024f936b717"
+    },
+    "checkpoint_end": {
+      "hash": "0x132a160eca0c1ef0c9e88415d7ee888df9b2f629e58ed9bd7ee9e6dc0df2214d",
+      "blockNumber": 12267494,
+      "status": "success",
+      "link": "https://sepolia.etherscan.io/tx/0x132a160eca0c1ef0c9e88415d7ee888df9b2f629e58ed9bd7ee9e6dc0df2214d"
+    },
+    "checkpoint_end_final": {
+      "hash": "0xc06e16a3b18e1a0f7864be5dacf1e30a00ffebc3051bf8f851a9677f03f85871",
+      "blockNumber": 12267515,
+      "status": "success",
+      "link": "https://sepolia.etherscan.io/tx/0xc06e16a3b18e1a0f7864be5dacf1e30a00ffebc3051bf8f851a9677f03f85871"
+    },
+    "exitA": {
+      "hash": "0x5548e9bf59888e5c7d8500873a62686f52bcec7fe338077b74898b463783bb22",
+      "blockNumber": 12267516,
+      "status": "success",
+      "link": "https://sepolia.etherscan.io/tx/0x5548e9bf59888e5c7d8500873a62686f52bcec7fe338077b74898b463783bb22"
+    },
+    "exitB": {
+      "hash": "0x99832f668f6c79ad20e3ee5d2186c0ff600ceb10d9feb40de220073887f3bd0b",
+      "blockNumber": 12267517,
+      "status": "success",
+      "link": "https://sepolia.etherscan.io/tx/0x99832f668f6c79ad20e3ee5d2186c0ff600ceb10d9feb40de220073887f3bd0b"
+    },
+    "finalizeA": {
+      "hash": "0xf95e8a8a6241502ea8ee981d004e9bca042f7c3c0ec1b9a3ca9d9200c5aa21e4",
+      "blockNumber": 12267518,
+      "status": "success",
+      "link": "https://sepolia.etherscan.io/tx/0xf95e8a8a6241502ea8ee981d004e9bca042f7c3c0ec1b9a3ca9d9200c5aa21e4"
+    },
+    "finalizeB": {
+      "hash": "0x0bfb768265a41f76301f363e253fef2a96de34d2efc47fed9f2c9c3007eecda1",
+      "blockNumber": 12267519,
+      "status": "success",
+      "link": "https://sepolia.etherscan.io/tx/0x0bfb768265a41f76301f363e253fef2a96de34d2efc47fed9f2c9c3007eecda1"
+    }
+  },
+  "txExplorer": {
+    "deploy_factory": "https://sepolia.etherscan.io/tx/0x078ad201b131fd01c5e9b31cf78cf3e4b0958556e4ef0bd41818be140aa2e976",
+    "deploy_demoToken": "https://sepolia.etherscan.io/tx/0xc7d2efb8f95f8fe4017027f23db7ade5230a9d584055c3283c090ee7d3f51ac9",
+    "mint_demoToken": "https://sepolia.etherscan.io/tx/0x7419257852250b4facb06776b5a6b25f72627a50dc79ed6a65887075e251bd59",
+    "approve_demoToken": "https://sepolia.etherscan.io/tx/0xc4fef021aa89364082a87478dee960f0933035731191b5452286043f38afaf5c",
+    "create_auction": "https://sepolia.etherscan.io/tx/0x2e020825fa7809194f6332ec6c7464a203ae567f500bdd4e7f781769ca6cca56",
+    "fund_auction": "https://sepolia.etherscan.io/tx/0xb4ccc29d5cd7844dd5c7cad944f3263de377131912b7ed512d941d74e32f3acb",
+    "onTokensReceived": "https://sepolia.etherscan.io/tx/0x46730a7514e64a8f04bb19d5c3cf2d71dcce78879f664509d34a1ab67bcf6fb5",
+    "bidA_createClaim": "https://sepolia.etherscan.io/tx/0x81fbc8c3886693767d1a31a5779cecb1d30b7aac28aabf8f78e870c9ebe693d7",
+    "bidB_createClaim": "https://sepolia.etherscan.io/tx/0x26bb058cc7063d671f5230e885ec16e41e3bdf6b2ca264a730deaf26541f4606",
+    "bidC_submitBid": "https://sepolia.etherscan.io/tx/0x6bd9714c934e0a4767eecadd1a717089ddae536dc695aea77435a1628dcc7274",
+    "listA_midAuction": "https://sepolia.etherscan.io/tx/0xfb82e76de55ccda6c8ca97bc93c2a6b96a62795381345dced670c1f5b7505c7a",
+    "listB_midAuction": "https://sepolia.etherscan.io/tx/0xcf029f6eb5bdd3a12cfd60fbf1092e73346e165fed5a9ab89d1a45db8046f76c",
+    "buyClaimA_midAuction": "https://sepolia.etherscan.io/tx/0x1640ec84f83c4b97aaf1d44a5b979e8115c3ccd4803917528ec33024f936b717",
+    "checkpoint_end": "https://sepolia.etherscan.io/tx/0x132a160eca0c1ef0c9e88415d7ee888df9b2f629e58ed9bd7ee9e6dc0df2214d",
+    "checkpoint_end_final": "https://sepolia.etherscan.io/tx/0xc06e16a3b18e1a0f7864be5dacf1e30a00ffebc3051bf8f851a9677f03f85871",
+    "exitA": "https://sepolia.etherscan.io/tx/0x5548e9bf59888e5c7d8500873a62686f52bcec7fe338077b74898b463783bb22",
+    "exitB": "https://sepolia.etherscan.io/tx/0x99832f668f6c79ad20e3ee5d2186c0ff600ceb10d9feb40de220073887f3bd0b",
+    "finalizeA": "https://sepolia.etherscan.io/tx/0xf95e8a8a6241502ea8ee981d004e9bca042f7c3c0ec1b9a3ca9d9200c5aa21e4",
+    "finalizeB": "https://sepolia.etherscan.io/tx/0x0bfb768265a41f76301f363e253fef2a96de34d2efc47fed9f2c9c3007eecda1"
+  },
+  "at": "2026-12-04T05:10:05.406527+00:00"
+}

@@ -37,3 +37,8 @@ npx tsx src/e2e.ts        <auction> <registry> [out.json]
   spend limit is enforced locally before signing. It is not an on-chain guarantee.
 - **finalize is self-sufficient.** `BidPod.finalize` checkpoints internally before `claimTokens`,
   so an agent cannot wedge settlement by forgetting a checkpoint.
+
+## Resume an interrupted fixture
+
+Set `RESUME=1` to skip bids/listings/purchases that already landed on-chain. The script recovers bid ids
+and the purchase block from events, then continues with `exit` + `finalize`.
