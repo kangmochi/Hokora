@@ -32,6 +32,7 @@ contract CCABidRegistry is ERC721Minimal {
         uint256 askPrice;
         bool listed;
         ClaimState state;
+        address seller; // who listed; a stale listing must not sell someone else's claim
     }
 
     error BidNotOpen();
@@ -43,6 +44,7 @@ contract CCABidRegistry is ERC721Minimal {
     error AskPriceTooHigh();
     error IncorrectPayment();
     error SelfPurchase();
+    error ListingSuperseded();
     error NotExited();
     error AlreadyExited();
     error NothingToDo();
@@ -115,7 +117,8 @@ contract CCABidRegistry is ERC721Minimal {
 
         bidId = BidPod(payable(pod)).submitWrappedBid(maxPriceQ96, amount, hookData);
 
-        claims[tokenId] = Claim({pod: pod, askPrice: 0, listed: false, state: ClaimState.Active});
+        claims[tokenId] =
+            Claim({pod: pod, askPrice: 0, listed: false, state: ClaimState.Active, seller: address(0)});
         _mint(msg.sender, tokenId);
 
         emit PodAndBidCreated(tokenId, pod, cca, bidId);
@@ -131,16 +134,19 @@ contract CCABidRegistry is ERC721Minimal {
 
         c.listed = true;
         c.askPrice = askPrice;
+        c.seller = msg.sender;
         emit ClaimListed(tokenId, msg.sender, askPrice);
     }
 
     function cancelListing(uint256 tokenId) external {
         Claim storage c = claims[tokenId];
+        if (c.state != ClaimState.Active) revert ClaimNotActive();
         if (ownerOf(tokenId) != msg.sender) revert NotClaimOwner();
         if (!c.listed) revert ClaimNotListed();
 
         c.listed = false;
         c.askPrice = 0;
+        c.seller = address(0);
         emit ClaimListingCancelled(tokenId);
     }
 
@@ -153,7 +159,9 @@ contract CCABidRegistry is ERC721Minimal {
         uint256 price = c.askPrice;
         if (price > maxAskPrice) revert AskPriceTooHigh();
 
-        address seller = ownerOf(tokenId);
+        address seller = c.seller;
+        // stale listing guard: if the claim moved since it was listed, the listing is void
+        if (seller == address(0) || ownerOf(tokenId) != seller) revert ListingSuperseded();
         if (seller == msg.sender) revert SelfPurchase();
 
         if (CURRENCY == address(0)) {
@@ -166,6 +174,7 @@ contract CCABidRegistry is ERC721Minimal {
         // effects before the NFT transfer (which may call the receiver hook)
         c.listed = false;
         c.askPrice = 0;
+        c.seller = address(0);
         _transfer(seller, msg.sender, tokenId);
 
         if (CURRENCY == address(0)) {
@@ -185,6 +194,7 @@ contract CCABidRegistry is ERC721Minimal {
 
         c.state = ClaimState.ExitedAwaitingClaim;
         c.listed = false;
+        c.seller = address(0);
 
         BidPod(payable(c.pod)).exit(lastFullyFilledCheckpointBlock, outbidBlock);
         emit ClaimExited(tokenId, BidPod(payable(c.pod)).cachedTokensFilled());
@@ -217,6 +227,7 @@ contract CCABidRegistry is ERC721Minimal {
         address holder = ownerOf(tokenId);
         c.state = ClaimState.Refunded;
         c.listed = false;
+        c.seller = address(0);
 
         BidPod(payable(c.pod)).exit(0, 0);
         (, currencyOut) = BidPod(payable(c.pod)).finalize(holder);

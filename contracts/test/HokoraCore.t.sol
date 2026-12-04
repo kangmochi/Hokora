@@ -322,15 +322,19 @@ contract HokoraCoreTest is Test {
     // ---------------------------------------------------------------- internal
 
     function _state(uint256 tokenId) internal view returns (CCABidRegistry.ClaimState st) {
-        (,,, st) = registry.claims(tokenId);
+        (,,, st,) = registry.claims(tokenId);
     }
 
     function _listed(uint256 tokenId) internal view returns (bool l) {
-        (,, l,) = registry.claims(tokenId);
+        (,, l,,) = registry.claims(tokenId);
     }
 
     function _ask(uint256 tokenId) internal view returns (uint256 a) {
-        (, a,,) = registry.claims(tokenId);
+        (, a,,,) = registry.claims(tokenId);
+    }
+
+    function _seller(uint256 tokenId) internal view returns (address s) {
+        (,,,, s) = registry.claims(tokenId);
     }
 
     function _podBid(uint256 tokenId) internal view returns (uint256) {

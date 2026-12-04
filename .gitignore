@@ -1,0 +1,23 @@
+# Foundry build output
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+out/
+cache/
+
+# Foundry library installs (reproduced via .gitmodules + install.sh)
+contracts/lib/
+
+# Node
+node_modules/
+*.tsbuildinfo
+
+# Secrets — never commit a private key
+.env
+.env.*
+!.env.example
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store

@@ -26,8 +26,6 @@ contract BidPod {
     error TransferFailed();
 
     /// @notice The registry that owns this pod's lifecycle.
-    address public immutable REGISTRY_IMPL;
-
     address public registry;
     address public cca;
     IERC20Minimal public currency; // address(0) => native ETH
@@ -47,10 +45,7 @@ contract BidPod {
         _;
     }
 
-    constructor() {
-        // implementation contract: lock initialization
-        REGISTRY_IMPL = msg.sender;
-    }
+    constructor() {}
 
     /// @notice Accepts the currency escrow from the registry and refunds from the CCA.
     /// @dev Both calls are expected; nothing else may send value here.
@@ -94,9 +89,13 @@ contract BidPod {
         return bidId;
     }
 
-    /// @notice Exit the CCA position. Callable by anyone; payout is bound to the pod (the bid owner).
-    /// @dev Caches `tokensFilled` and the refund the CCA sent, for the later finalize verification.
-    function exit(uint64 lastFullyFilledCheckpointBlock, uint64 outbidBlock) external {
+    /// @notice Exit the CCA position, or record an exit someone else already performed.
+    /// @dev Registry-only: an outsider must not be able to flip `exited` and strand the claim.
+    ///      Griefing is handled instead: if the CCA already shows a non-zero `exitedBlock`
+    ///      (an outsider called exitBid/exitPartiallyFilledBid directly), the CCA call is skipped
+    ///      and whatever the CCA left us is cached. `tokensFilled` may legitimately be 0 when an
+    ///      outsider already claimed.
+    function exit(uint64 lastFullyFilledCheckpointBlock, uint64 outbidBlock) external onlyRegistry {
         if (exited) revert AlreadyExited();
         ICCA c = ICCA(cca);
 
@@ -105,16 +104,21 @@ contract BidPod {
             : currency.balanceOf(address(this));
 
         ICCA.Bid memory bid = c.bids(bidId);
-        // Graduated: exitBid requires maxPrice > clearingPrice strictly; otherwise the partial
-        // (outbid) path applies. Not graduated: exitBid performs the full refund.
-        if (c.isGraduated()) {
-            if (bid.maxPrice > c.clearingPrice()) {
-                c.exitBid(bidId);
+
+        // An outsider may have exited (or exited and claimed) at the CCA already. Never call the
+        // CCA exit twice: it would revert and permanently lock the claim.
+        if (bid.exitedBlock == 0) {
+            // Graduated: exitBid requires maxPrice > clearingPrice strictly; otherwise the partial
+            // (outbid) path applies. Not graduated: exitBid performs the full refund.
+            if (c.isGraduated()) {
+                if (bid.maxPrice > c.clearingPrice()) {
+                    c.exitBid(bidId);
+                } else {
+                    c.exitPartiallyFilledBid(bidId, lastFullyFilledCheckpointBlock, outbidBlock);
+                }
             } else {
-                c.exitPartiallyFilledBid(bidId, lastFullyFilledCheckpointBlock, outbidBlock);
+                c.exitBid(bidId);
             }
-        } else {
-            c.exitBid(bidId);
         }
 
         cachedTokensFilled = c.bids(bidId).tokensFilled;

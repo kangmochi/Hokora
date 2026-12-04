@@ -1,1 +1,0 @@
-{"abi":[{"type":"event","name":"ProtocolFeeTransferred","inputs":[{"name":"currency","type":"address","indexed":true,"internalType":"address"},{"name":"protocolFeeAmount","type":"uint256","indexed":false,"internalType":"uint256"}],"anonymous":false}],"id":4}
