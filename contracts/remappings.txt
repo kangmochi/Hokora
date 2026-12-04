@@ -1,0 +1,10 @@
+forge-std/=lib/forge-std/src/
+cca/=lib/cca/
+blocknumberish/=lib/cca/lib/blocknumberish/
+liquidity-launcher/=lib/cca/lib/liquidity-launcher/
+v4-periphery/=lib/cca/lib/v4-periphery/
+solady/=lib/cca/lib/solady/src/
+permit2/=lib/cca/lib/permit2/
+@openzeppelin/contracts/=lib/cca/lib/openzeppelin-contracts/contracts/
+@openzeppelin/contracts-upgradeable/=lib/cca/lib/openzeppelin-contracts-upgradeable/contracts/
+@uniswap/v4-core/=lib/cca/lib/v4-periphery/lib/v4-core/

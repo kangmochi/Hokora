@@ -1,0 +1,12 @@
+[profile.default]
+src = "src"
+out = "out"
+libs = ["lib"]
+solc = "0.8.26"
+optimizer = true
+optimizer_runs = 11111
+bytecode_hash = "none"
+[rpc_endpoints]
+sepolia = "${SEPOLIA_RPC_URL}"
+
+# literal "cca/src/..." imports resolve through lib/shims/cca -> ../cca (dumb symlink, not a nested repo)
