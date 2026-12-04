@@ -9,6 +9,7 @@ import { HokoraMark } from './Icons';
 
 interface LandingPageProps {
   snapshot: LiveProtocolSnapshot | null;
+  rpcError: string | null;
   onLaunchApp: () => void;
 }
 
@@ -40,8 +41,8 @@ const FAQ_ITEMS = [
     a: 'Once the failed auction ends, withdraw() exits the bid and returns 100% of the refunded currency from the pod to the current ERC-721 claim holder without waiting for a claim block.',
   },
   {
-    q: 'How does Bloxchain GuardController protect autonomous agents?',
-    a: 'The Buyer Agent executes through a governed Bloxchain BasicAccount. On-chain policy strictly allowlists CCABidRegistry.buyBidClaim within a fixed budget cap—any unauthorized target, selector, or overspend reverts automatically on-chain.',
+    q: 'How do the Seller, Buyer, and Settlement agents work in the shipped build?',
+    a: 'All three agents are deterministic TypeScript services driven by on-chain CCA events and checkpoints. The shipped Uniswap-only buyer executes from a plain EOA with a strict local budget cap (Bloxchain/ParticleCS was parked in Decision D8 to keep the canonical CCA path clean).',
   },
   {
     q: 'Why wrap each bid in a BidPod instead of forking Uniswap CCA?',
@@ -49,12 +50,12 @@ const FAQ_ITEMS = [
   },
 ];
 
-export function LandingPage({ snapshot, onLaunchApp }: LandingPageProps) {
+export function LandingPage({ snapshot, rpcError, onLaunchApp }: LandingPageProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [intentCmd, setIntentCmd] = useState('Inspect BidPod #01 · Settled Sepolia Proof');
   const [deckCenter, setDeckCenter] = useState(0);
   const [lcIdx, setLcIdx] = useState(0);
-  const [guardAllow, setGuardAllow] = useState(true);
+  const [capWithinLimit, setCapWithinLimit] = useState(true);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
 
   useEffect(() => {
@@ -108,12 +109,13 @@ export function LandingPage({ snapshot, onLaunchApp }: LandingPageProps) {
     return () => cancelAnimationFrame(rafId);
   }, []);
 
-  // Single source of truth: derive BidPod #01 status directly from Sepolia snapshot (settled by default)
   const liveClaim1 = snapshot?.claims.find((c) => c.tokenId === 1);
   const claim1Settled = !liveClaim1 || liveClaim1.state === 3 || liveClaim1.state === 4;
   const liveBlockLabel = snapshot
     ? `Block #${snapshot.blockNumber.toLocaleString()}`
-    : 'Sepolia #12,267,518';
+    : rpcError
+    ? 'RPC Unavailable'
+    : 'Syncing Sepolia...';
 
   const deckPods = [
     {
@@ -185,7 +187,6 @@ export function LandingPage({ snapshot, onLaunchApp }: LandingPageProps) {
             <br className="hidden sm:inline" /> locked in clearing.
           </h1>
 
-          {/* Plain-language value prop first (Audit P2 #9) */}
           <p
             className="max-w-xl mx-auto text-sm sm:text-base leading-relaxed"
             style={{ color: 'var(--ink-2)' }}
@@ -194,7 +195,6 @@ export function LandingPage({ snapshot, onLaunchApp }: LandingPageProps) {
             early for sellers while every settled payout flows directly to the latest claim holder.
           </p>
 
-          {/* Interactive Command Preview + >=44px Touch Targets (Audit P1 #3 & #5) */}
           <div className="max-w-xl mx-auto pt-1 space-y-3">
             <div className="p-2 rounded-2xl glass-panel flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 shadow-lg">
               <div
@@ -228,11 +228,11 @@ export function LandingPage({ snapshot, onLaunchApp }: LandingPageProps) {
                 Inspect BidPod #01
               </button>
               <button
-                onClick={() => setIntentCmd('GuardController.verify(CCABidRegistry.buyBidClaim)')}
+                onClick={() => setIntentCmd('Buyer Agent · Local cap check (ask ≤ 0.0005 ETH)')}
                 className="min-h-[44px] px-3.5 py-2 rounded-full glass-panel cursor-pointer"
                 style={{ color: 'var(--ink-2)' }}
               >
-                Test Bloxchain Guard
+                Preview Buyer Policy
               </button>
               <button
                 onClick={() => setIntentCmd('Interactive Demo · No wallet or gas required')}
@@ -254,7 +254,7 @@ export function LandingPage({ snapshot, onLaunchApp }: LandingPageProps) {
           </div>
         </div>
 
-        {/* OVERLAPPING LIVE PRODUCT PREVIEW WINDOW (Truthful Historical Proof Status — Audit P0 #2) */}
+        {/* OVERLAPPING LIVE PRODUCT PREVIEW WINDOW */}
         <div className="max-w-5xl mx-auto mt-12 relative z-10">
           <div className="rounded-[24px] p-5 sm:p-7 glass-panel shadow-2xl">
             <div
@@ -280,7 +280,10 @@ export function LandingPage({ snapshot, onLaunchApp }: LandingPageProps) {
                 </span>
                 <span
                   className="px-2.5 py-1 rounded-full"
-                  style={{ background: 'var(--bg-elev)', color: 'var(--ink-2)' }}
+                  style={{
+                    background: rpcError ? 'var(--accent-soft)' : 'var(--bg-elev)',
+                    color: rpcError ? 'var(--accent)' : 'var(--ink-2)',
+                  }}
                 >
                   {liveBlockLabel}
                 </span>
@@ -288,7 +291,6 @@ export function LandingPage({ snapshot, onLaunchApp }: LandingPageProps) {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-5 pt-5 items-stretch">
-              {/* Clearing Trajectory */}
               <div
                 className="md:col-span-7 rounded-2xl p-5 flex flex-col justify-between"
                 style={{ background: 'var(--bg-elev)', border: '1px solid var(--line)' }}
@@ -359,7 +361,6 @@ export function LandingPage({ snapshot, onLaunchApp }: LandingPageProps) {
                 </div>
               </div>
 
-              {/* Consistent BidPod #01 Card (Matches Deck & /app 100%) */}
               <div
                 className="md:col-span-5 rounded-2xl p-5 flex gap-4 justify-between"
                 style={{ background: 'var(--bg-elev)', border: '1px solid var(--line)' }}
@@ -429,7 +430,7 @@ export function LandingPage({ snapshot, onLaunchApp }: LandingPageProps) {
             </div>
           </div>
 
-          {/* ECOSYSTEM & PROTOCOL STACK STRIP */}
+          {/* ECOSYSTEM & PROTOCOL STACK STRIP (Accurate Uniswap-only shipped stack — QA High #1) */}
           <div
             className="mt-8 py-4 px-5 rounded-2xl flex flex-wrap items-center justify-around gap-6 text-xs mono"
             style={{ background: 'var(--bg-elev)', border: '1px solid var(--line)', color: 'var(--ink-2)' }}
@@ -443,12 +444,12 @@ export function LandingPage({ snapshot, onLaunchApp }: LandingPageProps) {
               Ethereum Sepolia
             </span>
             <span className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full" style={{ background: 'var(--emerald)' }} />
-              Bloxchain GuardController
-            </span>
-            <span className="flex items-center gap-2">
               <span className="w-2 h-2 rounded-full" style={{ background: 'var(--amber)' }} />
               ERC-721 CCABidRegistry
+            </span>
+            <span className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full" style={{ background: 'var(--emerald)' }} />
+              Deterministic EOA Agents
             </span>
             <span className="flex items-center gap-2">
               <span className="w-2 h-2 rounded-full" style={{ background: 'var(--ink-2)' }} />
@@ -564,7 +565,7 @@ export function LandingPage({ snapshot, onLaunchApp }: LandingPageProps) {
         </div>
       </section>
 
-      {/* DUAL TRACK CARDS: ACCESSIBLE 3-STAGE LIFECYCLE + LIVE GUARD TOGGLE */}
+      {/* DUAL TRACK CARDS: LIFECYCLE + ACCURATE DETERMINISTIC BUYER CAP SIMULATOR (QA High #1) */}
       <section className="py-14 px-4 sm:px-8">
         <div className="max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-6">
           <div
@@ -622,16 +623,17 @@ export function LandingPage({ snapshot, onLaunchApp }: LandingPageProps) {
           >
             <div className="space-y-3">
               <div className="text-xs mono uppercase tracking-widest" style={{ color: 'var(--emerald)' }}>
-                02 · Governed Execution
+                02 · Deterministic Agents
               </div>
               <h2 className="font-display text-2xl font-semibold tracking-tight">
-                Deterministic agents,
+                Event-driven EOA agents,
                 <br />
-                bounded by on-chain policy.
+                bounded by local budget caps.
               </h2>
               <p className="text-sm leading-relaxed" style={{ color: 'var(--ink-2)' }}>
-                <code className="mono">Bloxchain GuardController</code> enforces target contract,
-                function selector, and budget cap directly on-chain. Test both paths below:
+                The shipped Uniswap-only buyer agent evaluates each listing against a strict local
+                budget cap before signing <code className="mono">buyBidClaim</code>. Preview both
+                outcomes (local simulation):
               </p>
             </div>
 
@@ -639,49 +641,49 @@ export function LandingPage({ snapshot, onLaunchApp }: LandingPageProps) {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex gap-2">
                   <button
-                    aria-pressed={guardAllow}
-                    onClick={() => setGuardAllow(true)}
+                    aria-pressed={capWithinLimit}
+                    onClick={() => setCapWithinLimit(true)}
                     className="min-h-[44px] px-3 py-2 rounded-lg cursor-pointer"
                     style={{
-                      background: guardAllow ? 'var(--emerald-soft)' : 'var(--bg-elev)',
-                      color: guardAllow ? 'var(--emerald)' : 'var(--muted)',
+                      background: capWithinLimit ? 'var(--emerald-soft)' : 'var(--bg-elev)',
+                      color: capWithinLimit ? 'var(--emerald)' : 'var(--muted)',
                     }}
                   >
-                    buyBidClaim()
+                    Ask 0.0004 ETH
                   </button>
                   <button
-                    aria-pressed={!guardAllow}
-                    onClick={() => setGuardAllow(false)}
+                    aria-pressed={!capWithinLimit}
+                    onClick={() => setCapWithinLimit(false)}
                     className="min-h-[44px] px-3 py-2 rounded-lg cursor-pointer"
                     style={{
-                      background: !guardAllow ? 'var(--accent-soft)' : 'var(--bg-elev)',
-                      color: !guardAllow ? 'var(--accent)' : 'var(--muted)',
+                      background: !capWithinLimit ? 'var(--accent-soft)' : 'var(--bg-elev)',
+                      color: !capWithinLimit ? 'var(--accent)' : 'var(--muted)',
                     }}
                   >
-                    withdrawAll()
+                    Ask 0.0012 ETH
                   </button>
                 </div>
                 <span
                   className="hanko"
-                  title={guardAllow ? '許 (Kyo) — Allowed by GuardController' : '拒 (Kyo) — Rejected on-chain'}
+                  title={capWithinLimit ? '許 (Kyo) — Within local buyer cap' : '拒 (Kyo) — Skipped by local buyer cap'}
                   style={{
-                    borderColor: guardAllow ? 'var(--emerald)' : 'var(--accent)',
-                    color: guardAllow ? 'var(--emerald)' : 'var(--accent)',
+                    borderColor: capWithinLimit ? 'var(--emerald)' : 'var(--accent)',
+                    color: capWithinLimit ? 'var(--emerald)' : 'var(--accent)',
                   }}
                 >
-                  {guardAllow ? '許 · ALLOWED' : '拒 · REJECTED'}
+                  {capWithinLimit ? '許 · IN CAP' : '拒 · SKIPPED'}
                 </span>
               </div>
               <div
                 className="pt-2 border-t text-[11px]"
                 style={{
                   borderColor: 'var(--line)',
-                  color: guardAllow ? 'var(--emerald)' : 'var(--accent)',
+                  color: capWithinLimit ? 'var(--emerald)' : 'var(--accent)',
                 }}
               >
-                {guardAllow
-                  ? `PASS · Target CCABidRegistry (${shortAddr(CONTRACTS.registry)}) & buyBidClaim selector allowlisted.`
-                  : 'REVERT GuardController · SelectorNotAllowed(withdrawAll) blocked on-chain before execution.'}
+                {capWithinLimit
+                  ? 'LOCAL CHECK PASS · Ask 0.0004 ETH ≤ 0.0005 ETH buyer cap. Agent submits buyBidClaim(1, 0.0004 ETH).'
+                  : 'LOCAL CHECK BLOCKED · Ask 0.0012 ETH exceeds 0.0005 ETH local cap. No transaction is signed.'}
               </div>
             </div>
           </div>
@@ -736,10 +738,10 @@ export function LandingPage({ snapshot, onLaunchApp }: LandingPageProps) {
               },
               {
                 num: 'INVARIANT 04',
-                jp: '結界',
-                jpTitle: '結界 (Kekkai) — Sacred Policy Boundary',
-                title: 'On-Chain Bloxchain Guard Policy',
-                body: 'Autonomous Buyer Agent execution is strictly scoped to CCABidRegistry.buyBidClaim within a budget cap—non-allowlisted calls revert on-chain.',
+                jp: '律',
+                jpTitle: '律 (Ritsu) — Deterministic Discipline',
+                title: 'Deterministic EOA Agents & Local Cap',
+                body: 'Seller, Buyer, and Settlement agents are 100% deterministic TypeScript services with explicit slippage and budget caps—no opaque LLM signing path.',
               },
             ].map((inv) => (
               <div key={inv.num} className="card-soft p-6 space-y-2">
@@ -759,7 +761,7 @@ export function LandingPage({ snapshot, onLaunchApp }: LandingPageProps) {
         </div>
       </section>
 
-      {/* ACCESSIBLE FAQ ACCORDION (Audit P1 #6) */}
+      {/* ACCESSIBLE FAQ ACCORDION */}
       <section className="py-14 px-4 sm:px-8 border-t" style={{ borderColor: 'var(--line)' }}>
         <div className="max-w-3xl mx-auto space-y-6">
           <div className="text-center space-y-2">
@@ -804,7 +806,7 @@ export function LandingPage({ snapshot, onLaunchApp }: LandingPageProps) {
         </div>
       </section>
 
-      {/* SOLID WEB3 PROTOCOL FOOTER */}
+      {/* SOLID WEB3 PROTOCOL FOOTER (>=44px touch targets on protocol links) */}
       <footer
         className="mt-10 border-t"
         style={{ borderColor: 'var(--line)', background: 'var(--bg-elev)' }}
@@ -828,56 +830,48 @@ export function LandingPage({ snapshot, onLaunchApp }: LandingPageProps) {
             </div>
           </div>
 
-          <div className="md:col-span-2 space-y-2.5 text-xs">
-            <div className="font-semibold mono uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+          <div className="md:col-span-2 space-y-1 text-xs">
+            <div className="font-semibold mono uppercase tracking-wider pb-1" style={{ color: 'var(--muted)' }}>
               Protocol
             </div>
-            <div className="space-y-2" style={{ color: 'var(--ink-2)' }}>
-              <div>
-                <button onClick={onLaunchApp} className="cursor-pointer hover:underline py-1">
-                  App Dashboard
-                </button>
-              </div>
-              <div>
-                <a
-                  href={`${ETHERSCAN_BASE}/address/${CONTRACTS.registry}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="hover:underline inline-block py-1"
-                >
-                  CCABidRegistry ↗
-                </a>
-              </div>
-              <div>
-                <a
-                  href={`${ETHERSCAN_BASE}/address/${CONTRACTS.auction}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="hover:underline inline-block py-1"
-                >
-                  CCA Auction ↗
-                </a>
-              </div>
+            <div className="flex flex-col" style={{ color: 'var(--ink-2)' }}>
+              <button onClick={onLaunchApp} className="min-h-[44px] text-left cursor-pointer hover:underline flex items-center">
+                App Dashboard
+              </button>
+              <a
+                href={`${ETHERSCAN_BASE}/address/${CONTRACTS.registry}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] hover:underline flex items-center"
+              >
+                CCABidRegistry ↗
+              </a>
+              <a
+                href={`${ETHERSCAN_BASE}/address/${CONTRACTS.auction}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] hover:underline flex items-center"
+              >
+                CCA Auction ↗
+              </a>
             </div>
           </div>
 
-          <div className="md:col-span-2 space-y-2.5 text-xs">
-            <div className="font-semibold mono uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+          <div className="md:col-span-2 space-y-1 text-xs">
+            <div className="font-semibold mono uppercase tracking-wider pb-1" style={{ color: 'var(--muted)' }}>
               Stack
             </div>
-            <div className="space-y-2" style={{ color: 'var(--ink-2)' }}>
-              <div className="py-1">Uniswap CCA v2.1.0</div>
-              <div className="py-1">Bloxchain SDK 2.0.2</div>
-              <div>
-                <a
-                  href="https://github.com/kangmochi/Hokora"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="hover:underline inline-block py-1"
-                >
-                  GitHub Repository ↗
-                </a>
-              </div>
+            <div className="flex flex-col" style={{ color: 'var(--ink-2)' }}>
+              <div className="min-h-[44px] flex items-center">Uniswap CCA v2.1.0</div>
+              <div className="min-h-[44px] flex items-center">Foundry Fork Tests</div>
+              <a
+                href="https://github.com/kangmochi/Hokora"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] hover:underline flex items-center"
+              >
+                GitHub Repository ↗
+              </a>
             </div>
           </div>
 

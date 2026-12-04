@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { POPULAR_WALLETS, type DiscoveredProvider } from '../lib/wallet';
 import { WalletBrandIcon } from './Icons';
 
@@ -19,6 +19,56 @@ export function WalletModal({
   onClose,
   onSelectWallet,
 }: WalletModalProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  // Focus entry, focus trap, Escape close, and focus restoration (QA Medium #4)
+  useEffect(() => {
+    if (!open) return;
+
+    previousFocusRef.current = document.activeElement as HTMLElement | null;
+    const raf = requestAnimationFrame(() => {
+      closeBtnRef.current?.focus();
+    });
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.key === 'Tab' && dialogRef.current) {
+        const focusables = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey) {
+          if (document.activeElement === first || !dialogRef.current.contains(document.activeElement)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else {
+          if (document.activeElement === last || !dialogRef.current.contains(document.activeElement)) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      cancelAnimationFrame(raf);
+      document.removeEventListener('keydown', handleKeyDown);
+      previousFocusRef.current?.focus();
+    };
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const findProvider = (rdnsMatch: string[]) =>
@@ -36,6 +86,7 @@ export function WalletModal({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         className="w-full max-w-md rounded-3xl p-6 space-y-4 card-soft shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
@@ -52,6 +103,7 @@ export function WalletModal({
             </div>
           </div>
           <button
+            ref={closeBtnRef}
             onClick={onClose}
             aria-label="Close wallet modal"
             className="min-w-[44px] min-h-[44px] text-xs mono px-2.5 py-1 rounded-xl cursor-pointer flex items-center justify-center"
@@ -61,7 +113,6 @@ export function WalletModal({
           </button>
         </div>
 
-        {/* Safe demo reassurance (Audit P2 #10) */}
         <div
           className="p-3 rounded-xl text-xs leading-relaxed"
           style={{ background: 'var(--emerald-soft)', color: 'var(--emerald)' }}

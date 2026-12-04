@@ -13,6 +13,7 @@ import {
 interface AppDashboardProps {
   snapshot: LiveProtocolSnapshot | null;
   loadingSnapshot: boolean;
+  rpcError: string | null;
   lastSyncedAt: string | null;
   walletAddress: Address | null;
   walletChainId: number | null;
@@ -33,6 +34,17 @@ interface DemoPod {
   done?: boolean;
 }
 
+interface ReceiptState {
+  token: string;
+  action: string;
+  amount: string;
+  status: string;
+  source: string;
+  ok: boolean;
+  isSimulated: boolean;
+  txHash: string | null;
+}
+
 const INITIAL_DEMO_PODS: DemoPod[] = [
   { id: 1, title: 'BidPod-01 (Demo)', locked: '0.0010 ETH', ask: '0.0004 ETH', seal: '売 · DEMO', action: 'Simulate Buy Claim', fn: 'buyBidClaim' },
   { id: 2, title: 'BidPod-02 (Demo)', locked: '0.0020 ETH', ask: '0.0008 ETH', seal: '売 · DEMO', action: 'Simulate Buy Claim', fn: 'buyBidClaim' },
@@ -40,22 +52,25 @@ const INITIAL_DEMO_PODS: DemoPod[] = [
   { id: 4, title: 'BidPod-04 (Demo)', locked: '0.0012 ETH', ask: '—', seal: '封 · LOCKED', action: 'Simulate List', fn: 'list' },
 ];
 
+// QA Low #6: phase 4 is CLAIM OPEN (not SETTLED) until finalize completes
 const DEMO_PHASES = [
-  { pill: '01 · BIDDING', phase: 'LIVE', price: '0.0004 ETH', blk: '#12,267,453' },
-  { pill: '02 · OUTBID / LISTED', phase: 'LISTING', price: '0.0004 ETH', blk: '#12,267,473' },
-  { pill: '03 · EXITED', phase: 'AWAITING', price: '0.0006 ETH', blk: '#12,267,494' },
-  { pill: '04 · CLAIM OPEN', phase: 'SETTLED', price: '0.0006 ETH', blk: '#12,267,518' },
+  { pill: '01 · BIDDING', phase: 'BIDDING', price: '0.0004 ETH', blk: '#12,267,453' },
+  { pill: '02 · OUTBID / LISTED', phase: 'LISTED', price: '0.0004 ETH', blk: '#12,267,473' },
+  { pill: '03 · EXITED', phase: 'AWAITING CLAIM', price: '0.0006 ETH', blk: '#12,267,494' },
+  { pill: '04 · CLAIM OPEN', phase: 'CLAIM OPEN', price: '0.0006 ETH', blk: '#12,267,518' },
 ];
 
+// QA High #1: Accurate shipped Uniswap-only deterministic EOA agent pipeline
 const PIPE_CAPTIONS = [
-  'Seller Agent monitoring CCA CheckpointUpdated & ClearingPriceUpdated events',
-  'Buyer Agent verifying policy via Bloxchain GuardController (allowlist + cap)',
+  'Seller Agent watching CCA CheckpointUpdated & ClearingPriceUpdated events',
+  'Buyer Agent (plain EOA) checking askPrice against local budget cap (0.0005 ETH)',
   'Settlement Agent computing checkpoint hints for exit() & finalize() sweep',
 ];
 
 export function AppDashboard({
   snapshot,
   loadingSnapshot,
+  rpcError,
   lastSyncedAt,
   walletAddress,
   walletChainId,
@@ -70,42 +85,38 @@ export function AppDashboard({
   const [pipeIdx, setPipeIdx] = useState(1);
   const [demoPods, setDemoPods] = useState<DemoPod[]>(INITIAL_DEMO_PODS);
   const [busyPodId, setBusyPodId] = useState<number | null>(null);
-  const [guardAllow, setGuardAllow] = useState(true);
+  const [policyAllow, setPolicyAllow] = useState(true);
   const [txError, setTxError] = useState<string | null>(null);
   const [receiptKey, setReceiptKey] = useState(0);
-  const [receipt, setReceipt] = useState({
+  const [receipt, setReceipt] = useState<ReceiptState>({
     token: '#01',
     action: 'buyBidClaim',
     amount: '0.0004 ETH',
     status: 'VERIFIED',
-    guard: 'SEPOLIA PROOF',
+    source: 'SEPOLIA PROOF',
     ok: true,
+    isSimulated: false,
     txHash: '0x1640ec84f83c4b97aaf1d44a5b979e8115c3ccd4803917528ec33024f936b717',
   });
 
   const wrongNetwork = Boolean(walletAddress && walletChainId !== null && walletChainId !== sepolia.id);
-
-  // Separate active listings vs historical settled pods honestly (Audit P0 #1)
   const allClaims = snapshot?.claims ?? [];
   const activeListings = allClaims.filter((c) => c.state === 1 || c.state === 2);
   const historicalPods = allClaims.filter((c) => c.state === 3 || c.state === 4);
 
-  const pushReceipt = (next: typeof receipt) => {
+  const pushReceipt = (next: ReceiptState) => {
     setReceipt(next);
     setReceiptKey((k) => k + 1);
   };
 
+  // QA Medium #3: Simulated receipts NEVER link to unrelated real Sepolia transactions
   const handleDemoAction = (pod: DemoPod) => {
     setBusyPodId(pod.id);
     setTimeout(() => {
       setDemoPods((prev) =>
         prev.map((p) =>
           p.id === pod.id
-            ? {
-                ...p,
-                done: true,
-                seal: pod.fn === 'finalize' ? '済 · SETTLED' : '済 · SIMULATED',
-              }
+            ? { ...p, done: true, seal: pod.fn === 'finalize' ? '済 · SETTLED' : '済 · SIMULATED' }
             : p
         )
       );
@@ -115,9 +126,10 @@ export function AppDashboard({
         action: pod.fn,
         amount: pod.ask === '—' ? pod.locked : pod.ask,
         status: 'SIMULATED',
-        guard: 'DEMO MODE',
+        source: 'DEMO MODE',
         ok: true,
-        txHash: '0x1640ec84f83c4b97aaf1d44a5b979e8115c3ccd4803917528ec33024f936b717',
+        isSimulated: true,
+        txHash: null,
       });
     }, 500);
   };
@@ -150,12 +162,11 @@ export function AppDashboard({
           chain: sepolia,
         });
       } else if (fn === 'list') {
-        const ask = parseEther('0.0005');
         hash = await walletClient.writeContract({
           address: CONTRACTS.registry,
           abi: REGISTRY_ABI,
           functionName: 'list',
-          args: [BigInt(tokenId), ask],
+          args: [BigInt(tokenId), parseEther('0.0005')],
           account: walletAddress,
           chain: sepolia,
         });
@@ -174,8 +185,9 @@ export function AppDashboard({
         action: fn,
         amount: askWei > 0n ? `${formatEther(askWei)} ETH` : '0 ETH',
         status: 'SUBMITTED',
-        guard: 'SEPOLIA TX',
+        source: 'SEPOLIA TX',
         ok: true,
+        isSimulated: false,
         txHash: hash,
       });
       onRefresh();
@@ -191,7 +203,7 @@ export function AppDashboard({
   return (
     <main className="max-w-6xl mx-auto px-4 sm:px-8 py-6">
       <div className="flex flex-col md:flex-row gap-5 items-start">
-        {/* FLOATING SLIM LEFT ICON RAIL (>=44px touch targets) */}
+        {/* FLOATING SLIM LEFT ICON RAIL */}
         <aside
           aria-label="Dashboard navigation"
           className="w-full md:w-16 p-2 rounded-2xl card-soft flex md:flex-col items-center justify-around md:justify-start gap-2 md:sticky md:top-24 shrink-0"
@@ -211,7 +223,7 @@ export function AppDashboard({
             },
             {
               id: 'agents' as const,
-              label: 'Agents & Guard',
+              label: 'Buyer Policy',
               icon: (
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
                   <circle cx="12" cy="12" r="9" />
@@ -257,11 +269,41 @@ export function AppDashboard({
 
         {/* BENTO WORKSPACE */}
         <div className="flex-1 w-full space-y-5 min-w-0">
-          {/* Sepolia Network Guard Banner (Audit P2 #10) */}
+          {/* QA Medium #2: Explicit RPC Failure / Stale Data Warning Banner */}
+          {rpcError && (
+            <div
+              role="alert"
+              className="p-4 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs mono"
+              style={{
+                background: 'var(--amber-soft)',
+                border: '1px solid var(--amber)',
+                color: 'var(--amber)',
+              }}
+            >
+              <span>
+                <strong>Sepolia RPC unavailable:</strong> {rpcError}. Displayed on-chain data may be
+                stale or incomplete.
+              </span>
+              <button
+                onClick={onRefresh}
+                className="min-h-[44px] px-4 py-2 rounded-xl font-semibold cursor-pointer"
+                style={{ background: 'var(--amber)', color: '#090A0E' }}
+              >
+                Retry Sync
+              </button>
+            </div>
+          )}
+
+          {/* Sepolia Network Guard Banner */}
           {wrongNetwork && (
             <div
+              role="alert"
               className="p-4 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs mono"
-              style={{ background: 'var(--accent-soft)', border: '1px solid var(--accent)', color: 'var(--accent)' }}
+              style={{
+                background: 'var(--accent-soft)',
+                border: '1px solid var(--accent)',
+                color: 'var(--accent)',
+              }}
             >
               <span>
                 Wrong network detected (Chain ID {walletChainId}). Switch to Ethereum Sepolia
@@ -277,22 +319,49 @@ export function AppDashboard({
             </div>
           )}
 
-          {/* Top Mode Bar: Explicit Active Mode Badge + Clean Mode Switcher (Audit P2) */}
+          {/* Top Mode Bar */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <span
                 className="min-h-[40px] px-3.5 py-1.5 rounded-full text-xs mono font-semibold inline-flex items-center gap-2"
                 style={{
-                  background: mode === 'demo' ? 'var(--accent-soft)' : 'var(--emerald-soft)',
-                  color: mode === 'demo' ? 'var(--accent)' : 'var(--emerald)',
-                  border: `1px solid ${mode === 'demo' ? 'var(--accent)' : 'var(--emerald)'}`,
+                  background:
+                    mode === 'demo'
+                      ? 'var(--accent-soft)'
+                      : rpcError
+                      ? 'var(--amber-soft)'
+                      : 'var(--emerald-soft)',
+                  color:
+                    mode === 'demo'
+                      ? 'var(--accent)'
+                      : rpcError
+                      ? 'var(--amber)'
+                      : 'var(--emerald)',
+                  border: `1px solid ${
+                    mode === 'demo'
+                      ? 'var(--accent)'
+                      : rpcError
+                      ? 'var(--amber)'
+                      : 'var(--emerald)'
+                  }`,
                 }}
               >
                 <span
                   className="w-1.5 h-1.5 rounded-full"
-                  style={{ background: mode === 'demo' ? 'var(--accent)' : 'var(--emerald)' }}
+                  style={{
+                    background:
+                      mode === 'demo'
+                        ? 'var(--accent)'
+                        : rpcError
+                        ? 'var(--amber)'
+                        : 'var(--emerald)',
+                  }}
                 />
-                {mode === 'demo' ? 'DEMO MODE · SIMULATED' : 'SEPOLIA · ON-CHAIN'}
+                {mode === 'demo'
+                  ? 'DEMO MODE · SIMULATED'
+                  : rpcError
+                  ? 'SEPOLIA · RPC STALE'
+                  : 'SEPOLIA · ON-CHAIN'}
               </span>
 
               <div
@@ -334,7 +403,7 @@ export function AppDashboard({
             </div>
 
             <div className="text-xs mono flex flex-wrap items-center gap-3" style={{ color: 'var(--muted)' }}>
-              {lastSyncedAt && <span>Updated {lastSyncedAt}</span>}
+              {lastSyncedAt && !rpcError && <span>Updated {lastSyncedAt}</span>}
               <span>
                 Registry:{' '}
                 <a
@@ -367,7 +436,11 @@ export function AppDashboard({
                   {mode === 'sepolia' ? 'Active Listings' : 'Demo Clearing'}
                 </div>
                 <div className="text-xl font-semibold mono mt-1">
-                  {mode === 'sepolia' ? `${activeListings.length} Active` : phaseMeta.price}
+                  {mode === 'sepolia'
+                    ? snapshot
+                      ? `${activeListings.length} Active`
+                      : 'Unavailable'
+                    : phaseMeta.price}
                 </div>
               </div>
               <div className="card-soft p-4">
@@ -375,8 +448,10 @@ export function AppDashboard({
                   {mode === 'sepolia' ? 'Live Sepolia Block' : 'Snapshot Block (Replay)'}
                 </div>
                 <div className="text-xl font-semibold mono mt-1">
-                  {mode === 'sepolia' && snapshot
-                    ? `#${snapshot.blockNumber.toLocaleString()}`
+                  {mode === 'sepolia'
+                    ? snapshot
+                      ? `#${snapshot.blockNumber.toLocaleString()}`
+                      : 'Unavailable'
                     : phaseMeta.blk}
                 </div>
               </div>
@@ -384,8 +459,18 @@ export function AppDashboard({
                 <div className="text-xs mono" style={{ color: 'var(--muted)' }}>
                   {mode === 'sepolia' ? 'Historical Pods' : 'Demo Phase'}
                 </div>
-                <div className="text-xl font-semibold mono mt-1" style={{ color: 'var(--emerald)' }}>
-                  {mode === 'sepolia' ? `${historicalPods.length || 2} Settled` : phaseMeta.phase}
+                <div
+                  className="text-xl font-semibold mono mt-1"
+                  style={{
+                    color:
+                      mode === 'demo' && scrubber === 3 ? 'var(--amber)' : 'var(--emerald)',
+                  }}
+                >
+                  {mode === 'sepolia'
+                    ? snapshot
+                      ? `${historicalPods.length} Settled`
+                      : 'Unavailable'
+                    : phaseMeta.phase}
                 </div>
               </div>
             </div>
@@ -422,11 +507,11 @@ export function AppDashboard({
             </div>
           </div>
 
-          {/* LUMINOUS AGENT PIPELINE */}
+          {/* DETERMINISTIC EOA AGENT PIPELINE */}
           <div className="card-soft p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
             <div className="space-y-1 text-center sm:text-left">
               <div className="text-xs mono uppercase tracking-widest" style={{ color: 'var(--muted)' }}>
-                Deterministic Agent Pipeline
+                Deterministic Agent Pipeline (Uniswap-Only)
               </div>
               <div className="text-sm font-medium">{PIPE_CAPTIONS[pipeIdx]}</div>
             </div>
@@ -444,7 +529,7 @@ export function AppDashboard({
                   ),
                 },
                 {
-                  label: 'Guarding',
+                  label: 'Cap Check',
                   svg: (
                     <svg width="36" height="36" viewBox="0 0 48 48" fill="none" aria-hidden="true">
                       <polygon points="24,8 38,16 38,32 24,40 10,32 10,16" stroke="currentColor" strokeWidth="1.5" />
@@ -521,25 +606,28 @@ export function AppDashboard({
                 </div>
               ) : mode === 'sepolia' ? (
                 <>
-                  {/* HONEST EMPTY STATE FOR ACTIVE LISTINGS (Audit P0 #1) */}
                   {activeListings.length === 0 ? (
                     <div className="card-soft p-6 space-y-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="text-xs mono uppercase tracking-wider" style={{ color: 'var(--amber)' }}>
-                          Active Sepolia Marketplace · 0 Active Listings
+                          {rpcError
+                            ? 'Sepolia Marketplace · RPC Unavailable'
+                            : 'Active Sepolia Marketplace · 0 Active Listings'}
                         </div>
                         <span className="text-xs mono" style={{ color: 'var(--muted)' }}>
-                          totalSupply() = 0
+                          {snapshot ? 'totalSupply() = 0' : 'RPC offline'}
                         </span>
                       </div>
                       <div className="space-y-1.5">
                         <h2 className="text-base font-semibold font-display">
-                          No active Sepolia auction listings right now.
+                          {rpcError
+                            ? 'Unable to query live Sepolia listings right now.'
+                            : 'No active Sepolia auction listings right now.'}
                         </h2>
                         <p className="text-xs sm:text-sm leading-relaxed" style={{ color: 'var(--ink-2)' }}>
-                          Sepolia Auction #1 has already graduated and all ERC-721 claims have been
-                          finalized and burned. You can try the gas-free Interactive Demo or inspect
-                          the historical settled pods below.
+                          {rpcError
+                            ? 'Check your network connection or click Retry Sync above. You can still explore the gas-free Interactive Demo offline.'
+                            : 'Sepolia Auction #1 has already graduated and all ERC-721 claims have been finalized and burned. You can try the gas-free Interactive Demo or inspect the historical settled pods below.'}
                         </p>
                       </div>
                       <div className="flex flex-wrap gap-2.5 pt-1">
@@ -599,7 +687,6 @@ export function AppDashboard({
                     </div>
                   )}
 
-                  {/* HISTORICAL SETTLED PODS SECTION (Clearly Separated!) */}
                   {historicalPods.length > 0 && (
                     <div className="space-y-3">
                       <div className="flex items-center justify-between text-xs mono">
@@ -670,7 +757,6 @@ export function AppDashboard({
                   )}
                 </>
               ) : (
-                /* EXPLICIT INTERACTIVE DEMO SPECIMENS */
                 <div className="space-y-3">
                   <div className="flex items-center justify-between text-xs mono">
                     <span className="uppercase tracking-wider" style={{ color: 'var(--accent)' }}>
@@ -737,90 +823,95 @@ export function AppDashboard({
                 </div>
               )}
 
-              {/* BLOXCHAIN GUARDCONTROLLER CONSOLE */}
+              {/* LOCAL BUYER POLICY SIMULATOR (Honest Uniswap-Only EOA Cap — QA High #1) */}
               {activeRail !== 'proofs' && (
                 <div className="card-soft p-5 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <div className="text-xs mono uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
-                        Bloxchain GuardController · <span title="結界 (Kekkai) — Policy Boundary">結界</span>
+                        Buyer Agent Policy Simulator · Local EOA Cap (0.0005 ETH)
                       </div>
                       <div className="text-sm font-semibold font-display mt-0.5">
-                        Verify On-Chain Scoped Execution
+                        Preview Local Pre-Sign Budget Guard (No On-Chain Tx)
                       </div>
                     </div>
                     <span
                       className="hanko"
                       style={{
-                        borderColor: guardAllow ? 'var(--emerald)' : 'var(--accent)',
-                        color: guardAllow ? 'var(--emerald)' : 'var(--accent)',
+                        borderColor: policyAllow ? 'var(--emerald)' : 'var(--accent)',
+                        color: policyAllow ? 'var(--emerald)' : 'var(--accent)',
                       }}
                     >
-                      {guardAllow ? '許 · ALLOWED' : '拒 · REJECTED'}
+                      {policyAllow ? '許 · IN CAP' : '拒 · SKIPPED'}
                     </span>
                   </div>
                   <div className="flex flex-wrap gap-2 text-xs mono">
                     <button
-                      aria-pressed={guardAllow}
+                      aria-pressed={policyAllow}
                       onClick={() => {
-                        setGuardAllow(true);
+                        setPolicyAllow(true);
                         pushReceipt({
                           token: '#01',
-                          action: 'buyBidClaim',
+                          action: 'buyBidClaim (local check)',
                           amount: '0.0004 ETH',
-                          status: 'ALLOWED',
-                          guard: 'ALLOWLISTED',
+                          status: 'SIMULATED PASS',
+                          source: 'LOCAL POLICY',
                           ok: true,
-                          txHash: '0x1640ec84f83c4b97aaf1d44a5b979e8115c3ccd4803917528ec33024f936b717',
+                          isSimulated: true,
+                          txHash: null,
                         });
                       }}
                       className="min-h-[44px] px-4 py-2 rounded-xl cursor-pointer"
                       style={{ background: 'var(--emerald-soft)', color: 'var(--emerald)' }}
                     >
-                      Test buyBidClaim() → Allow
+                      Simulate 0.0004 ETH → Allow
                     </button>
                     <button
-                      aria-pressed={!guardAllow}
+                      aria-pressed={!policyAllow}
                       onClick={() => {
-                        setGuardAllow(false);
+                        setPolicyAllow(false);
                         pushReceipt({
-                          token: 'N/A',
-                          action: 'withdrawAll',
-                          amount: '0.0000 ETH',
-                          status: 'REVERTED',
-                          guard: 'BLOCKED',
+                          token: '#02',
+                          action: 'buyBidClaim (over cap)',
+                          amount: '0.0012 ETH',
+                          status: 'BLOCKED LOCALLY',
+                          source: 'LOCAL POLICY',
                           ok: false,
-                          txHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
+                          isSimulated: true,
+                          txHash: null,
                         });
                       }}
                       className="min-h-[44px] px-4 py-2 rounded-xl cursor-pointer"
                       style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
                     >
-                      Test withdrawAll() → Reject
+                      Simulate 0.0012 ETH → Skip
                     </button>
                   </div>
                   <div
                     className="p-3 rounded-xl text-xs mono leading-relaxed"
                     style={{
                       background: 'var(--bg-elev)',
-                      color: guardAllow ? 'var(--emerald)' : 'var(--accent)',
+                      color: policyAllow ? 'var(--emerald)' : 'var(--accent)',
                     }}
                   >
-                    {guardAllow
-                      ? `PASS · CCABidRegistry (${shortAddr(CONTRACTS.registry)}) buyBidClaim(1, 0.0004 ETH) allowlisted & within policy cap.`
-                      : 'REVERT GuardController · SelectorNotAllowed(withdrawAll) — blocked on-chain before execution.'}
+                    {policyAllow
+                      ? 'LOCAL SIMULATION PASS · Ask 0.0004 ETH is within the 0.0005 ETH plain-EOA buyer budget cap. Eligible to sign buyBidClaim().'
+                      : 'LOCAL SIMULATION BLOCKED · Ask 0.0012 ETH exceeds 0.0005 ETH local cap. Buyer Agent skips listing without signing any transaction.'}
                   </div>
                 </div>
               )}
             </div>
 
-            {/* RIGHT: LIVE ON-CHAIN RECEIPT */}
+            {/* RIGHT: EXECUTION RECEIPT (Never links simulated actions to real Sepolia txs — QA Medium #3) */}
             <div className="lg:col-span-4 card-soft p-5 space-y-4">
               <div className="flex items-center justify-between">
                 <span className="text-xs mono uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
                   Execution Receipt
                 </span>
-                <span className="w-2 h-2 rounded-full" style={{ background: 'var(--emerald)' }} />
+                <span
+                  className="w-2 h-2 rounded-full"
+                  style={{ background: receipt.isSimulated ? 'var(--amber)' : 'var(--emerald)' }}
+                />
               </div>
 
               <div
@@ -838,10 +929,10 @@ export function AppDashboard({
                   <div className="flex justify-between"><span style={{ color: 'var(--muted)' }}>TOKEN ID</span><span>{receipt.token}</span></div>
                   <div className="flex justify-between"><span style={{ color: 'var(--muted)' }}>ACTION</span><span>{receipt.action}</span></div>
                   <div className="flex justify-between"><span style={{ color: 'var(--muted)' }}>AMOUNT</span><span>{receipt.amount}</span></div>
-                  <div className="flex justify-between"><span style={{ color: 'var(--muted)' }}>SOURCE</span><span style={{ color: receipt.ok ? 'var(--emerald)' : 'var(--accent)' }}>{receipt.guard}</span></div>
+                  <div className="flex justify-between"><span style={{ color: 'var(--muted)' }}>SOURCE</span><span style={{ color: receipt.ok ? 'var(--emerald)' : 'var(--accent)' }}>{receipt.source}</span></div>
                 </div>
                 <div className="pt-2.5 border-t flex items-center justify-between gap-2" style={{ borderColor: 'var(--line)' }}>
-                  {receipt.ok ? (
+                  {!receipt.isSimulated && receipt.txHash ? (
                     <a
                       href={`${ETHERSCAN_BASE}/tx/${receipt.txHash}`}
                       target="_blank"
@@ -852,8 +943,8 @@ export function AppDashboard({
                       TX {shortAddr(receipt.txHash)} ↗
                     </a>
                   ) : (
-                    <span className="text-[10px]" style={{ color: 'var(--accent)' }}>
-                      REVERTED ON-CHAIN
+                    <span className="text-[10px]" style={{ color: 'var(--muted)' }}>
+                      LOCAL SIMULATION · NO TX
                     </span>
                   )}
                   <span
@@ -863,7 +954,7 @@ export function AppDashboard({
                       color: receipt.ok ? 'var(--emerald)' : 'var(--accent)',
                     }}
                   >
-                    {receipt.ok ? '済 · OK' : '拒 · DENY'}
+                    {receipt.ok ? '済 · OK' : '拒 · SKIP'}
                   </span>
                 </div>
               </div>
