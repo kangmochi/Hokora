@@ -1,0 +1,266 @@
+@import "tailwindcss";
+
+/* ============================================================
+   HOKORA DESIGN SYSTEM
+   Day (Warm Washi) & Night (Obsidian Urushi)
+   Fonts: Space Grotesk (Display), Plus Jakarta Sans (Body),
+          JetBrains Mono (Data), Shippori Mincho (Kanji Hanko)
+============================================================ */
+:root {
+  --font-display: 'Space Grotesk', ui-sans-serif, system-ui, sans-serif;
+  --font-body: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  --font-jp: 'Shippori Mincho', Georgia, 'Yu Mincho', serif;
+}
+
+.hk[data-theme="night"] {
+  --bg: #090A0E;
+  --bg-elev: #11131A;
+  --bg-card: #151821;
+  --bg-glass: rgba(18, 20, 28, 0.74);
+  --ink: #F4F2EE;
+  --ink-2: #B6B2A8;
+  --muted: #7B7872;
+  --line: rgba(244, 242, 238, 0.09);
+  --line-hi: rgba(244, 242, 238, 0.20);
+  --accent: #F03852;
+  --accent-soft: rgba(240, 56, 82, 0.14);
+  --emerald: #3EC98F;
+  --emerald-soft: rgba(62, 201, 143, 0.14);
+  --amber: #F0B84B;
+  --amber-soft: rgba(240, 184, 75, 0.14);
+  --pill-bg: #F4F2EE;
+  --pill-ink: #090A0E;
+  --shrine-fill: #F4F2EE;
+  --shrine-cut: #090A0E;
+  --grain-op: 0.048;
+  --track-warm: radial-gradient(120% 90% at 15% 0%, rgba(240,56,82,0.22), rgba(166,58,20,0.10) 48%, rgba(21,24,33,0.96) 100%);
+  --track-cool: radial-gradient(120% 90% at 85% 0%, rgba(62,201,143,0.18), rgba(24,58,92,0.14) 50%, rgba(21,24,33,0.96) 100%);
+  --deck-shadow: 0 24px 48px rgba(0, 0, 0, 0.55);
+}
+
+.hk[data-theme="day"] {
+  --bg: #F6F4EF;
+  --bg-elev: #EFECE5;
+  --bg-card: #FFFFFF;
+  --bg-glass: rgba(255, 255, 255, 0.80);
+  --ink: #12141C;
+  --ink-2: #4A4843;
+  --muted: #78746C;
+  --line: rgba(18, 20, 28, 0.09);
+  --line-hi: rgba(18, 20, 28, 0.20);
+  --accent: #D92642;
+  --accent-soft: rgba(217, 38, 66, 0.10);
+  --emerald: #137A54;
+  --emerald-soft: rgba(19, 122, 84, 0.10);
+  --amber: #B87B0E;
+  --amber-soft: rgba(184, 123, 14, 0.12);
+  --pill-bg: #12141C;
+  --pill-ink: #F6F4EF;
+  --shrine-fill: #12141C;
+  --shrine-cut: #F6F4EF;
+  --grain-op: 0.028;
+  --track-warm: radial-gradient(120% 90% at 15% 0%, rgba(240,56,82,0.13), rgba(235,168,120,0.16) 45%, #FFFFFF 100%);
+  --track-cool: radial-gradient(120% 90% at 85% 0%, rgba(62,201,143,0.13), rgba(140,185,220,0.18) 48%, #FFFFFF 100%);
+  --deck-shadow: 0 20px 40px rgba(18, 20, 28, 0.12);
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-body);
+}
+
+.hk {
+  background: var(--bg);
+  color: var(--ink);
+  transition: background 0.35s ease, color 0.35s ease;
+  position: relative;
+  overflow-x: hidden;
+  min-height: 100vh;
+}
+
+.font-display { font-family: var(--font-display); }
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.serif-jp { font-family: var(--font-jp); }
+
+.grain {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 50;
+  opacity: var(--grain-op);
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 220 220' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.78' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
+}
+
+.hero-atmosphere { position: relative; overflow: hidden; }
+
+.horizon-glow {
+  position: absolute;
+  left: 50%;
+  top: -130px;
+  width: 1180px;
+  height: 560px;
+  transform: translateX(-50%);
+  border-radius: 9999px;
+  filter: blur(88px);
+  pointer-events: none;
+  animation: breatheGlow 8s ease-in-out infinite;
+}
+.hk[data-theme="night"] .horizon-glow {
+  background: radial-gradient(ellipse at 50% 62%,
+    rgba(240, 56, 82, 0.36) 0%,
+    rgba(176, 56, 36, 0.22) 32%,
+    rgba(64, 24, 52, 0.18) 60%,
+    transparent 78%);
+}
+.hk[data-theme="day"] .horizon-glow {
+  background: radial-gradient(ellipse at 50% 58%,
+    rgba(240, 56, 82, 0.18) 0%,
+    rgba(232, 162, 112, 0.24) 36%,
+    rgba(190, 206, 224, 0.18) 64%,
+    transparent 80%);
+}
+@keyframes breatheGlow {
+  0%, 100% { transform: translateX(-50%) scale(1); opacity: 0.9; }
+  50% { transform: translateX(-50%) scale(1.07) translateY(12px); opacity: 1; }
+}
+
+/* Refractive Orb Day/Night Toggle */
+.orb-toggle {
+  width: 58px;
+  height: 30px;
+  border-radius: 9999px;
+  border: 1px solid var(--line-hi);
+  position: relative;
+  cursor: pointer;
+  transition: background 0.35s ease;
+  overflow: hidden;
+}
+.hk[data-theme="night"] .orb-toggle { background: linear-gradient(135deg, #0D1020, #23182B); }
+.hk[data-theme="day"] .orb-toggle { background: linear-gradient(135deg, #FCE4C8, #D9E8F6); }
+
+.orb-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  transition: transform 0.38s cubic-bezier(0.34, 1.45, 0.64, 1), background 0.3s ease;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28), inset 0 1px 1px rgba(255, 255, 255, 0.45);
+}
+.hk[data-theme="night"] .orb-thumb {
+  transform: translateX(0px);
+  background: radial-gradient(circle at 35% 35%, #FFFFFF, #CBD5E1);
+  color: #0B0D12;
+}
+.hk[data-theme="day"] .orb-thumb {
+  transform: translateX(28px);
+  background: radial-gradient(circle at 35% 35%, #FFF7ED, #F59E0B);
+  color: #7C2D12;
+}
+
+/* 3D Fanned Specimen Deck */
+.deck-stage {
+  position: relative;
+  height: 270px;
+  perspective: 1000px;
+}
+.deck-card {
+  position: absolute;
+  left: 50%;
+  top: 12px;
+  width: 300px;
+  max-width: 86vw;
+  border-radius: 22px;
+  background: var(--bg-card);
+  border: 1px solid var(--line-hi);
+  box-shadow: var(--deck-shadow);
+  cursor: pointer;
+  transition: transform 0.52s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.4s ease, border-color 0.25s ease;
+}
+.deck-card[data-pos="center"] {
+  transform: translateX(-50%) translateY(0px) rotate(0deg) scale(1);
+  z-index: 20;
+  opacity: 1;
+  border-color: var(--accent);
+}
+.deck-card[data-pos="left"] {
+  transform: translateX(-86%) translateY(16px) rotate(-7deg) scale(0.92);
+  z-index: 10;
+  opacity: 0.68;
+}
+.deck-card[data-pos="right"] {
+  transform: translateX(-14%) translateY(16px) rotate(7deg) scale(0.92);
+  z-index: 10;
+  opacity: 0.68;
+}
+.deck-card:hover[data-pos="left"] { transform: translateX(-90%) translateY(10px) rotate(-8deg) scale(0.94); opacity: 0.88; }
+.deck-card:hover[data-pos="right"] { transform: translateX(-10%) translateY(10px) rotate(8deg) scale(0.94); opacity: 0.88; }
+
+@keyframes pulseRing {
+  0% { transform: scale(0.8); opacity: 0.65; }
+  100% { transform: scale(2.1); opacity: 0; }
+}
+.curve-pulse { transform-origin: 330px 46px; animation: pulseRing 2.2s ease-out infinite; }
+
+@keyframes spinDash { to { transform: rotate(360deg); } }
+.dash-spinner { animation: spinDash 0.85s linear infinite; }
+
+@keyframes orbitDot { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+.orbit-anim { transform-origin: 24px 24px; animation: orbitDot 3.6s linear infinite; }
+
+@keyframes printReceipt {
+  0% { transform: translateY(-14px); opacity: 0; }
+  100% { transform: translateY(0); opacity: 1; }
+}
+.receipt-print { animation: printReceipt 0.4s cubic-bezier(0.22, 1, 0.36, 1); }
+
+.hanko {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1.5px solid var(--accent);
+  color: var(--accent);
+  border-radius: 3px;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  transform: rotate(-2deg);
+}
+
+.rail-item { position: relative; }
+.rail-tip {
+  position: absolute;
+  left: 52px;
+  top: 50%;
+  transform: translateY(-50%) translateX(-4px);
+  opacity: 0;
+  pointer-events: none;
+  transition: all 0.18s ease;
+  white-space: nowrap;
+  z-index: 30;
+}
+.rail-item:hover .rail-tip { opacity: 1; transform: translateY(-50%) translateX(0px); }
+
+.card-soft {
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  transition: border-color 0.25s ease, transform 0.25s ease;
+}
+.card-soft:hover { border-color: var(--line-hi); }
+
+.glass-panel {
+  background: var(--bg-glass);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--line-hi);
+}
+
+.pipeline-node { transition: all 0.45s cubic-bezier(0.22, 1, 0.36, 1); }

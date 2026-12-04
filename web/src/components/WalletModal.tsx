@@ -1,0 +1,116 @@
+import React from 'react';
+import { POPULAR_WALLETS, type DiscoveredProvider } from '../lib/wallet';
+import { WalletBrandIcon } from './Icons';
+
+interface WalletModalProps {
+  open: boolean;
+  discovered: DiscoveredProvider[];
+  error: string | null;
+  connecting: string | null;
+  onClose: () => void;
+  onSelectWallet: (walletId: string, discoveredProvider?: DiscoveredProvider) => void;
+}
+
+export function WalletModal({
+  open,
+  discovered,
+  error,
+  connecting,
+  onClose,
+  onSelectWallet,
+}: WalletModalProps) {
+  if (!open) return null;
+
+  const findProvider = (rdnsMatch: string[]) =>
+    discovered.find((d) =>
+      rdnsMatch.some((r) => d.info.rdns.toLowerCase().includes(r.toLowerCase()))
+    );
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      style={{ background: 'rgba(5, 6, 10, 0.68)', backdropFilter: 'blur(8px)' }}
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md rounded-3xl p-6 space-y-4 card-soft shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div
+          className="flex items-center justify-between pb-3 border-b"
+          style={{ borderColor: 'var(--line)' }}
+        >
+          <div>
+            <div className="text-base font-semibold font-display">Connect Wallet</div>
+            <div className="text-xs mono mt-0.5" style={{ color: 'var(--muted)' }}>
+              Ethereum Sepolia Testnet (Chain ID 11155111)
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="text-xs mono px-2.5 py-1 rounded-lg cursor-pointer"
+            style={{ background: 'var(--bg-elev)', color: 'var(--muted)' }}
+          >
+            ESC
+          </button>
+        </div>
+
+        {error && (
+          <div
+            className="p-3 rounded-xl text-xs mono"
+            style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+          >
+            {error}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-sm">
+          {POPULAR_WALLETS.map((w) => {
+            const found = findProvider(w.rdnsMatch);
+            const isConnecting = connecting === w.id;
+            return (
+              <button
+                key={w.id}
+                disabled={Boolean(connecting)}
+                onClick={() => onSelectWallet(w.id, found)}
+                className="p-3 rounded-2xl flex items-center gap-3 cursor-pointer transition-all hover:opacity-90 text-left disabled:opacity-50"
+                style={{
+                  background: 'var(--bg-elev)',
+                  border: found ? '1px solid var(--emerald)' : '1px solid var(--line)',
+                }}
+              >
+                {found?.info.icon ? (
+                  <img
+                    src={found.info.icon}
+                    alt={w.name}
+                    className="w-7 h-7 rounded-lg shrink-0"
+                  />
+                ) : (
+                  <WalletBrandIcon id={w.id} />
+                )}
+                <div className="min-w-0">
+                  <div className="font-medium text-xs sm:text-sm truncate">
+                    {isConnecting ? 'Connecting...' : w.name}
+                  </div>
+                  <div
+                    className="text-[10px] mono truncate"
+                    style={{ color: found ? 'var(--emerald)' : 'var(--muted)' }}
+                  >
+                    {found ? 'Installed' : w.subtitle}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        <div
+          className="pt-2 border-t text-[11px] mono text-center"
+          style={{ borderColor: 'var(--line)', color: 'var(--muted)' }}
+        >
+          EIP-6963 Auto-Discovery · Non-Custodial Sepolia Signer
+        </div>
+      </div>
+    </div>
+  );
+}
