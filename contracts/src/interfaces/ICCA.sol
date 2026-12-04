@@ -14,6 +14,15 @@ interface ICCA {
         uint256 tokensFilled;
     }
 
+    struct Checkpoint {
+        uint256 clearingPrice;
+        uint256 currencyRaisedAtClearingPriceQ96X7;
+        uint256 cumulativeMpsPerPrice;
+        uint24 cumulativeMps;
+        uint64 prev;
+        uint64 next;
+    }
+
     function submitBid(uint256 maxPriceQ96, uint128 amount, address owner, bytes calldata hookData)
         external
         payable
@@ -22,6 +31,7 @@ interface ICCA {
     function exitBid(uint256 bidId) external;
     function exitPartiallyFilledBid(uint256 bidId, uint64 lastFullyFilledCheckpointBlock, uint64 outbidBlock) external;
     function claimTokens(uint256 bidId) external;
+    function checkpoint() external returns (ICCA.Checkpoint memory);
 
     function bids(uint256 bidId) external view returns (Bid memory);
     function isGraduated() external view returns (bool);

@@ -140,6 +140,11 @@ contract BidPod {
 
         // claim only when the CCA still holds this bid's fill (an outsider may have claimed already)
         if (cachedTokensFilled > 0 && c.bids(bidId).tokensFilled > 0 && c.isGraduated()) {
+            // `claimTokens` requires the end block to be checkpointed (`ensureEndBlockIsCheckpointed`).
+            // The CCA exposes no "is checkpointed" view, so call checkpoint() first: it is a no-op
+            // once the auction is over (it returns the final checkpoint) and it makes finalize
+            // self-sufficient instead of depending on an off-chain agent having done it.
+            c.checkpoint();
             c.claimTokens(bidId);
         }
 

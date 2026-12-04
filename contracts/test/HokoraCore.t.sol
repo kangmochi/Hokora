@@ -420,6 +420,25 @@ contract HokoraCoreTest is Test {
         assertEq(registry.ownerOf(1), latecomer, "ownership unchanged");
     }
 
+    /// 19. finalize is self-sufficient: no manual `auction.checkpoint()` at the claim block.
+    ///     `claimTokens` requires the end block to be checkpointed, so the pod does it itself.
+    function test_19_finalize_without_manual_checkpoint_succeeds() public {
+        (uint256 tokenId, uint256 bidId) = _scenarioClaimAboveClearing();
+
+        // end the auction but do NOT checkpoint afterwards
+        vm.roll(block.number + AUCTION_DURATION);
+        auction.checkpoint(); // the exit path needs the final checkpoint to be computable
+        registry.exit(tokenId, uint64(auction.bids(bidId).startBlock), 0);
+
+        // move past claimBlock and deliberately skip the checkpoint a naive agent would do
+        vm.roll(block.number + AUCTION_DURATION + CLAIM_BLOCK_OFFSET);
+
+        uint256 before = token.balanceOf(seller);
+        (uint256 tokensOut,) = registry.finalize(tokenId);
+        assertGt(tokensOut, 0, "claimed without a manual checkpoint");
+        assertEq(token.balanceOf(seller) - before, tokensOut, "holder received the tokens");
+    }
+
     // ---------------------------------------------------------------- views
 
     function _state(uint256 tokenId) internal view returns (CCABidRegistry.ClaimState st) {
