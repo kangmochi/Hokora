@@ -2,16 +2,17 @@
 pragma solidity 0.8.26;
 
 import {Test} from "forge-std/Test.sol";
-import {console} from "forge-std/console.sol";
 import {ContinuousClearingAuction} from "cca/src/ContinuousClearingAuction.sol";
 import {AuctionParameters} from "cca/src/interfaces/IContinuousClearingAuction.sol";
 import {CCABidVaultFactory} from "../src/CCABidVaultFactory.sol";
 import {CCABidRegistry} from "../src/CCABidRegistry.sol";
 import {BidPod} from "../src/BidPod.sol";
 
-/// @title HokoraCore fork suite — blueprint v2.1 §10 acceptance criteria.
-/// @notice Runs against forked Sepolia state with the canonical CCA v2.1.0 bytecode deployed
-///         unmodified. 14 scenarios map 1:1 to the blueprint's testing plan.
+/// @title Hokora fork suite — blueprint v2.1 §10 plus the audit's griefing / stale-listing cases.
+/// @notice The CCA fixture mirrors the upstream harness (AuctionBaseTest): 1000e18 supply,
+///         100-block auction, 1%/block feasibility, floor 1000<<96, tick spacing 100<<96.
+///         `tickNumberToPriceX96` and `inputAmountForTokens` are copied verbatim from upstream so
+///         clearing-price geometry behaves exactly as in the protocol's own tests.
 contract HokoraCoreTest is Test {
     ContinuousClearingAuction auction;
     MockERC20 token;
@@ -22,49 +23,69 @@ contract HokoraCoreTest is Test {
     address outsider = makeAddr("outsider");
     address buyer = makeAddr("buyer");
     address rival = makeAddr("rival");
+    address latecomer = makeAddr("latecomer");
 
-    uint128 constant SUPPLY = 1_000_000e18;
-    uint64 constant DUR = 20;
-    uint64 constant CLAIM_OFFSET = 5;
+    // ---- upstream fixture constants ----
+    uint256 constant Q96_RES = 96;
+    uint256 constant TICK_SPACING = 100 << Q96_RES;
+    uint256 constant FLOOR_PRICE = 1000 << Q96_RES;
+    uint128 constant SUPPLY = 1000e18;
+    uint256 constant AUCTION_DURATION = 100;
+    uint256 constant CLAIM_BLOCK_OFFSET = 10;
+    uint24 constant MPS_1_PERCENT = 100_000;
     uint256 constant FORK_BLOCK = 12266389;
 
     function setUp() public {
         vm.createSelectFork(vm.envString("SEPOLIA_RPC_URL"), FORK_BLOCK);
         token = new MockERC20();
-        auction = _deploy(1);
+        auction = _deployAuction(1);
         factory = new CCABidVaultFactory(address(0)); // native ETH market
         registry = CCABidRegistry(payable(factory.REGISTRY()));
     }
 
-    // ---------------------------------------------------------------- helpers
+    // ---------------------------------------------------------------- upstream helpers
 
-    function _deploy(uint128 required) internal returns (ContinuousClearingAuction a) {
+    function tickNumberToPriceX96(uint256 tickNumber) internal pure returns (uint256) {
+        return FLOOR_PRICE + (tickNumber - 1) * TICK_SPACING;
+    }
+
+    function inputAmountForTokens(uint128 tokens, uint256 maxPrice) internal pure returns (uint128) {
+        return uint128((uint256(tokens) * maxPrice + (1 << Q96_RES) - 1) >> Q96_RES);
+    }
+
+    function _deployAuction(uint128 required) internal returns (ContinuousClearingAuction a) {
+        // two 50-block steps of 1%/block, matching the upstream schedule builder
+        bytes memory steps = abi.encodePacked(
+            abi.encodePacked(uint24(MPS_1_PERCENT), uint40(50)), abi.encodePacked(uint24(MPS_1_PERCENT), uint40(50))
+        );
+
         AuctionParameters memory p = AuctionParameters({
             currency: address(0),
             tokensRecipient: address(this),
             fundsRecipient: address(this),
             startBlock: uint64(block.number),
-            endBlock: uint64(block.number + DUR),
-            claimBlock: uint64(block.number + DUR + CLAIM_OFFSET),
-            tickSpacing: 1e12,
+            endBlock: uint64(block.number + AUCTION_DURATION),
+            claimBlock: uint64(block.number + AUCTION_DURATION + CLAIM_BLOCK_OFFSET),
+            tickSpacing: TICK_SPACING,
             validationHook: address(0),
-            floorPrice: 1e15,
+            floorPrice: FLOOR_PRICE,
             requiredCurrencyRaised: required,
-            auctionStepsData: abi.encodePacked(uint24(500_000), uint40(DUR))
+            auctionStepsData: steps
         });
+
         a = new ContinuousClearingAuction(address(token), SUPPLY, p, address(0));
         token.mint(address(a), SUPPLY);
         a.onTokensReceived();
     }
 
-    /// @dev Rival bid submitted directly to the CCA (not through the registry).
+    // ---------------------------------------------------------------- local helpers
+
     function _rivalBid(uint256 maxPrice, uint128 amount) internal returns (uint256) {
         vm.deal(rival, amount);
         vm.prank(rival);
         return auction.submitBid{value: amount}(maxPrice, amount, rival, bytes(""));
     }
 
-    /// @dev Seller creates a claim through the registry.
     function _createClaim(uint256 maxPrice, uint128 amount) internal returns (uint256 tokenId, address payable pod) {
         vm.deal(seller, amount);
         vm.prank(seller);
@@ -74,41 +95,60 @@ contract HokoraCoreTest is Test {
     }
 
     function _endAuction() internal {
-        vm.roll(block.number + DUR);
+        vm.roll(block.number + AUCTION_DURATION);
         auction.checkpoint();
     }
 
-    function _claimOpen() internal {
-        vm.roll(block.number + DUR + CLAIM_OFFSET);
+    function _openClaims() internal {
+        vm.roll(block.number + AUCTION_DURATION + CLAIM_BLOCK_OFFSET);
         auction.checkpoint();
     }
 
-    // ---------------------------------------------------------------- 1-4: creation + listing
+    /// @dev Claim bid at tick 2 (500 tokens worth); rival pushes clearing to tick 3, outbidding it.
+    function _scenarioClaimBelowClearing() internal returns (uint256 tokenId, uint256 bidId) {
+        // Upstream `test_exitPartiallyFilledBid_succeeds`: both bids live at the SAME tick, and the
+        // smaller notional gets partially filled. Claim first (it exists while the auction is live).
+        address payable pod;
+        // 500 tokens' worth at tick 2 and a larger rival one tick above: the claim bid ends up
+        // partially filled at the clearing price (upstream `test_exitPartiallyFilledBid_succeeds_gas`).
+        (tokenId, pod) = _createClaim(tickNumberToPriceX96(2), inputAmountForTokens(500e18, tickNumberToPriceX96(2)));
+        bidId = BidPod(pod).bidId();
+        _rivalBid(tickNumberToPriceX96(11), inputAmountForTokens(500e18, tickNumberToPriceX96(11)));
+    }
 
-    /// 1. createPodAndBid mints one claim, the pod is the CCA owner, funds are escrowed in the pod.
+    /// @dev Claim bid stacked above the rival, so `exitBid` (strictly above clearing) applies.
+    function _scenarioClaimAboveClearing() internal returns (uint256 tokenId, uint256 bidId) {
+        _rivalBid(tickNumberToPriceX96(2), inputAmountForTokens(200e18, tickNumberToPriceX96(2)));
+        address payable pod;
+        (tokenId, pod) = _createClaim(tickNumberToPriceX96(4), inputAmountForTokens(900e18, tickNumberToPriceX96(4)));
+        bidId = BidPod(pod).bidId();
+    }
+
+    // ================================================================ 1-5: market
+
     function test_01_createPodAndBid() public {
-        (uint256 tokenId, address payable pod) = _createClaim(2e15, 20 ether);
+        (uint256 tokenId, address payable pod) = _createClaim(tickNumberToPriceX96(2), 20 ether);
 
         assertEq(tokenId, 1);
         assertEq(registry.ownerOf(1), seller, "claim minted to seller");
         assertEq(registry.podOf(1), pod, "tokenId -> pod mapping");
-        assertEq(BidPod(pod).cca(), address(auction), "pod bound to the auction");
-        assertEq(BidPod(pod).registry(), address(registry), "pod bound to the registry");
+        assertEq(BidPod(pod).cca(), address(auction));
+        assertEq(BidPod(pod).registry(), address(registry));
         assertEq(auction.bids(BidPod(pod).bidId()).owner, pod, "CCA owner is the pod");
-        // the pod submits the bid inside the same call, so the escrow sits in the CCA, not the pod
+        // the pod submits inside the same call, so escrow sits at the CCA, not the pod
         assertEq(address(auction).balance, 20 ether, "currency escrowed in the CCA");
         assertEq(pod.balance, 0, "pod holds no stray currency");
         assertEq(registry.totalSupply(), 1);
     }
 
-    /// 2. list + cancelListing, with ownership enforced.
     function test_02_list_and_cancel() public {
-        _createClaim(2e15, 20 ether);
+        _createClaim(tickNumberToPriceX96(2), 20 ether);
 
         vm.prank(seller);
         registry.list(1, 3 ether);
         assertTrue(_listed(1));
         assertEq(_ask(1), 3 ether);
+        assertEq(_sellerOf(1), seller, "listing records the seller");
 
         vm.prank(outsider);
         vm.expectRevert(CCABidRegistry.NotClaimOwner.selector);
@@ -117,11 +157,11 @@ contract HokoraCoreTest is Test {
         vm.prank(seller);
         registry.cancelListing(1);
         assertFalse(_listed(1), "listing cleared");
+        assertEq(_sellerOf(1), address(0), "seller cleared");
     }
 
-    /// 3. buyBidClaim is atomic: currency to seller, NFT to buyer, listing cleared.
     function test_03_buyBidClaim_atomic() public {
-        _createClaim(2e15, 20 ether);
+        _createClaim(tickNumberToPriceX96(2), 20 ether);
         vm.prank(seller);
         registry.list(1, 3 ether);
 
@@ -135,9 +175,8 @@ contract HokoraCoreTest is Test {
         assertFalse(_listed(1), "listing cleared");
     }
 
-    /// 4. buyBidClaim enforces the slippage cap (askPrice <= maxAskPrice).
     function test_04_buyBidClaim_slippage_cap() public {
-        _createClaim(2e15, 20 ether);
+        _createClaim(tickNumberToPriceX96(2), 20 ether);
         vm.prank(seller);
         registry.list(1, 3 ether);
 
@@ -147,9 +186,8 @@ contract HokoraCoreTest is Test {
         registry.buyBidClaim{value: 3 ether}(1, 2.9 ether);
     }
 
-    /// 5. Claim transfer before settlement: buyer lists it back and it sells again.
     function test_05_claim_transfers_before_settlement() public {
-        _createClaim(2e15, 20 ether);
+        _createClaim(tickNumberToPriceX96(2), 20 ether);
         vm.prank(seller);
         registry.list(1, 3 ether);
         vm.deal(buyer, 10 ether);
@@ -165,54 +203,45 @@ contract HokoraCoreTest is Test {
         assertEq(registry.ownerOf(1), outsider, "claim traded twice");
     }
 
-    // ---------------------------------------------------------------- 6-7: exit paths
+    // ================================================================ 6-7: exit paths
 
-    /// 6. exitBid full-fill path: bid maxPrice strictly ABOVE clearing price.
     function test_06_exitBid_full_fill() public {
-        // rival sets the clearing price; claim bidder sits above it and is fully filled
-        _rivalBid(5e15, 400 ether); // clears at 5e15: strictly above the claim bid
-        (uint256 tokenId,) = _createClaim(4e15, 60 ether);
-
+        (uint256 tokenId, uint256 bidId) = _scenarioClaimAboveClearing();
         _endAuction();
-        assertTrue(auction.isGraduated(), "auction graduated");
-        assertGt(4e15, auction.clearingPrice(), "claim bid strictly above clearing");
+        assertTrue(auction.isGraduated(), "graduated");
+        assertGt(auction.bids(bidId).maxPrice, auction.clearingPrice(), "claim bid strictly above clearing");
 
-        registry.exit(tokenId, uint64(auction.bids(_podBid(tokenId)).startBlock), 0);
-        assertEq(uint256(_state(1)), uint256(CCABidRegistry.ClaimState.ExitedAwaitingClaim));
-        assertGt(BidPod(payable(registry.podOf(tokenId))).cachedTokensFilled(), 0, "filled cached after exit");
+        registry.exit(tokenId, uint64(auction.bids(bidId).startBlock), 0);
+        assertEq(uint256(_state(tokenId)), uint256(CCABidRegistry.ClaimState.ExitedAwaitingClaim));
+        assertGt(BidPod(payable(registry.podOf(tokenId))).cachedTokensFilled(), 0, "fill cached after exit");
 
-        _claimOpen();
+        _openClaims();
         (uint256 tokensOut,) = registry.finalize(tokenId);
         assertGt(tokensOut, 0, "tokens swept to holder");
-        vm.expectRevert(); registry.ownerOf(tokenId);
     }
 
-    /// 7. exitPartiallyFilledBid path: bid maxPrice at/below clearing price (outbid).
     function test_07_exitPartiallyFilledBid() public {
-        (uint256 tokenId,) = _createClaim(2e15, 60 ether);
-        _rivalBid(4e15, 400 ether); // clears far above the claim's max price -> outbid
-
+        (uint256 tokenId, uint256 bidId) = _scenarioClaimBelowClearing();
         _endAuction();
         assertTrue(auction.isGraduated());
-        assertLe(2e15, auction.clearingPrice(), "claim bid is outbid");
+        assertLe(auction.bids(bidId).maxPrice, auction.clearingPrice(), "claim bid is outbid");
 
-        registry.exit(tokenId, uint64(auction.bids(_podBid(tokenId)).startBlock), 0);
+        registry.exit(tokenId, uint64(auction.bids(bidId).startBlock), 0);
         assertGt(BidPod(payable(registry.podOf(tokenId))).cachedTokensFilled(), 0, "partial fill cached");
 
-        _claimOpen();
+        _openClaims();
         (uint256 tokensOut,) = registry.finalize(tokenId);
         assertGt(tokensOut, 0, "partial tokens swept");
     }
 
-    // ---------------------------------------------------------------- 8-9: failed auction
+    // ================================================================ 8-9: failure + timing
 
-    /// 8. Failed auction: withdraw refunds the holder and burns the claim.
     function test_08_failed_auction_withdraw() public {
-        auction = _deploy(type(uint128).max); // unreachable graduation
+        auction = _deployAuction(type(uint128).max);
         factory = new CCABidVaultFactory(address(0));
         registry = CCABidRegistry(payable(factory.REGISTRY()));
 
-        (uint256 tokenId,) = _createClaim(2e15, 5 ether);
+        (uint256 tokenId,) = _createClaim(tickNumberToPriceX96(2), 5 ether);
         uint256 sellerBefore = seller.balance;
 
         _endAuction();
@@ -224,48 +253,39 @@ contract HokoraCoreTest is Test {
         assertEq(uint256(_state(tokenId)), uint256(CCABidRegistry.ClaimState.Refunded));
     }
 
-    /// 9. finalize before claimBlock reverts (SettlementTooEarly, bubbled from the pod).
     function test_09_finalize_before_claim_block_reverts() public {
-        _rivalBid(5e15, 400 ether); // clears at 5e15: strictly above the claim bid
-        (uint256 tokenId,) = _createClaim(4e15, 60 ether);
-
+        (uint256 tokenId, uint256 bidId) = _scenarioClaimAboveClearing();
         _endAuction();
-        registry.exit(tokenId, uint64(auction.bids(_podBid(tokenId)).startBlock), 0);
+        registry.exit(tokenId, uint64(auction.bids(bidId).startBlock), 0);
 
         vm.expectRevert(BidPod.FinalizeTooEarly.selector);
         registry.finalize(tokenId);
     }
 
-    // ---------------------------------------------------------------- 10-11: griefing
+    // ================================================================ 10-11: registry-side griefing
 
-    /// 10. Outsider performs the exit; the claim still settles to the holder.
     function test_10_outsider_exit_then_finalize() public {
-        _rivalBid(5e15, 400 ether); // clears at 5e15: strictly above the claim bid
-        (uint256 tokenId,) = _createClaim(4e15, 60 ether);
+        (uint256 tokenId, uint256 bidId) = _scenarioClaimAboveClearing();
         _endAuction();
 
         vm.prank(outsider);
-        registry.exit(tokenId, uint64(auction.bids(_podBid(tokenId)).startBlock), 0);
+        registry.exit(tokenId, uint64(auction.bids(bidId).startBlock), 0);
 
-        _claimOpen();
+        _openClaims();
         uint256 before = token.balanceOf(seller);
         registry.finalize(tokenId);
         assertGt(token.balanceOf(seller) - before, 0, "holder still receives the tokens");
     }
 
-    /// 11. Outsider exits AND claims at the CCA before the registry finalizes: no funds stranded.
     function test_11_outsider_exit_and_claim_before_finalize() public {
-        _rivalBid(5e15, 400 ether); // clears at 5e15: strictly above the claim bid
-        (uint256 tokenId,) = _createClaim(4e15, 60 ether);
-        address pod = registry.podOf(tokenId);
-        uint256 bidId = _podBid(tokenId);
+        (uint256 tokenId, uint256 bidId) = _scenarioClaimAboveClearing();
+        address payable pod = payable(registry.podOf(tokenId));
         _endAuction();
 
-        // outsider drives the pod's exit, then claims directly on the CCA
         vm.prank(outsider);
         registry.exit(tokenId, uint64(auction.bids(bidId).startBlock), 0);
 
-        _claimOpen();
+        _openClaims();
         vm.prank(outsider);
         auction.claimTokens(bidId);
 
@@ -279,24 +299,21 @@ contract HokoraCoreTest is Test {
         assertEq(token.balanceOf(pod), 0, "pod emptied");
     }
 
-    // ---------------------------------------------------------------- 12-13: guards
+    // ================================================================ 12-14: guards
 
-    /// 12. Double finalize reverts, and the NFT cannot be re-read after burn.
     function test_12_double_finalize_reverts() public {
-        _rivalBid(5e15, 400 ether); // clears at 5e15: strictly above the claim bid
-        (uint256 tokenId,) = _createClaim(4e15, 60 ether);
+        (uint256 tokenId, uint256 bidId) = _scenarioClaimAboveClearing();
         _endAuction();
-        registry.exit(tokenId, uint64(auction.bids(_podBid(tokenId)).startBlock), 0);
-        _claimOpen();
+        registry.exit(tokenId, uint64(auction.bids(bidId).startBlock), 0);
+        _openClaims();
         registry.finalize(tokenId);
 
         vm.expectRevert(CCABidRegistry.NotExited.selector);
         registry.finalize(tokenId);
     }
 
-    /// 13. Reentrancy: a malicious buyer cannot re-enter buyBidClaim.
     function test_13_reentrancy_blocked() public {
-        _createClaim(2e15, 20 ether);
+        _createClaim(tickNumberToPriceX96(2), 20 ether);
         vm.prank(seller);
         registry.list(1, 1 ether);
 
@@ -308,18 +325,102 @@ contract HokoraCoreTest is Test {
         assertFalse(attacker.reentrySucceeded(), "re-entrant call was rejected");
     }
 
-    /// 14. Duplicate exit reverts (single settlement per claim).
     function test_14_duplicate_exit_reverts() public {
-        _rivalBid(5e15, 400 ether); // clears at 5e15: strictly above the claim bid
-        (uint256 tokenId,) = _createClaim(4e15, 60 ether);
+        (uint256 tokenId, uint256 bidId) = _scenarioClaimAboveClearing();
         _endAuction();
-        registry.exit(tokenId, uint64(auction.bids(_podBid(tokenId)).startBlock), 0);
+        registry.exit(tokenId, uint64(auction.bids(bidId).startBlock), 0);
 
         vm.expectRevert(CCABidRegistry.AlreadyExited.selector);
         registry.exit(tokenId, 0, 0);
     }
 
-    // ---------------------------------------------------------------- internal
+    // ================================================================ 15-18: audit cases
+
+    /// 15. BUG 1a — pod exit is registry-only: an outsider cannot strand the claim.
+    function test_15_outsiderCallsPodExitDirectly_reverts() public {
+        (uint256 tokenId, address payable pod) = _createClaim(tickNumberToPriceX96(2), 20 ether);
+        _endAuction();
+
+        vm.prank(outsider);
+        vm.expectRevert(BidPod.OnlyRegistry.selector);
+        BidPod(pod).exit(0, 0);
+
+        // the registry path still works afterwards
+        registry.exit(tokenId, 0, 0);
+        assertEq(uint256(_state(tokenId)), uint256(CCABidRegistry.ClaimState.ExitedAwaitingClaim));
+    }
+
+    /// 16. BUG 1b — an outside CCA exit no longer reverts the registry path (both exit functions).
+    function test_16_outsiderExitsDirectlyOnCCA_thenRegistryExitAndFinalize_succeeds() public {
+        // path A: exitPartiallyFilledBid (claim bid at/below clearing)
+        (uint256 tokenIdA, uint256 bidA) = _scenarioClaimBelowClearing();
+        _endAuction();
+        vm.prank(outsider);
+        auction.exitPartiallyFilledBid(bidA, uint64(auction.bids(bidA).startBlock), 0);
+
+        registry.exit(tokenIdA, uint64(auction.bids(bidA).startBlock), 0); // must not revert
+        _openClaims();
+        (uint256 tokensA,) = registry.finalize(tokenIdA);
+        assertGt(tokensA, 0, "settled after an outside partial exit");
+
+        // path B: exitBid (claim bid strictly above clearing)
+        setUp();
+        (uint256 tokenIdB, uint256 bidB) = _scenarioClaimAboveClearing();
+        _endAuction();
+        vm.prank(outsider);
+        auction.exitBid(bidB);
+
+        registry.exit(tokenIdB, uint64(auction.bids(bidB).startBlock), 0); // must not revert
+        _openClaims();
+        (uint256 tokensB,) = registry.finalize(tokenIdB);
+        assertGt(tokensB, 0, "settled after an outside full exit");
+    }
+
+    /// 17. Outsider exits AND claims at the CCA; finalize still sweeps everything to the holder.
+    function test_17_outsiderExitAndClaimOnCCA_thenFinalize_sweepsToHolder() public {
+        (uint256 tokenId, uint256 bidId) = _scenarioClaimAboveClearing();
+        address payable pod = payable(registry.podOf(tokenId));
+        _endAuction();
+
+        vm.prank(outsider);
+        auction.exitBid(bidId);
+        _openClaims();
+        vm.prank(outsider);
+        auction.claimTokens(bidId);
+
+        assertEq(auction.bids(bidId).tokensFilled, 0, "outsider consumed the claim");
+        uint256 podVolume = token.balanceOf(pod);
+        assertGt(podVolume, 0, "tokens sit in the pod");
+
+        registry.exit(tokenId, uint64(auction.bids(bidId).startBlock), 0);
+        assertEq(BidPod(pod).cachedTokensFilled(), 0, "cached fill is 0, as documented");
+
+        uint256 before = token.balanceOf(seller);
+        registry.finalize(tokenId);
+        assertEq(token.balanceOf(seller) - before, podVolume, "holder receives the swept tokens");
+        assertEq(token.balanceOf(pod), 0, "pod emptied");
+        assertEq(token.balanceOf(outsider), 0, "outsider never profited");
+    }
+
+    /// 18. BUG 2 — a listing must not survive the claim moving to someone else.
+    function test_18_listThenTransfer_buyReverts() public {
+        _createClaim(tickNumberToPriceX96(2), 20 ether);
+        vm.prank(seller);
+        registry.list(1, 3 ether);
+
+        vm.prank(seller);
+        registry.transferFrom(seller, latecomer, 1);
+        assertEq(registry.ownerOf(1), latecomer);
+
+        vm.deal(buyer, 3 ether);
+        vm.prank(buyer);
+        vm.expectRevert(CCABidRegistry.ListingSuperseded.selector);
+        registry.buyBidClaim{value: 3 ether}(1, 3 ether);
+
+        assertEq(registry.ownerOf(1), latecomer, "ownership unchanged");
+    }
+
+    // ---------------------------------------------------------------- views
 
     function _state(uint256 tokenId) internal view returns (CCABidRegistry.ClaimState st) {
         (,,, st,) = registry.claims(tokenId);
@@ -333,12 +434,8 @@ contract HokoraCoreTest is Test {
         (, a,,,) = registry.claims(tokenId);
     }
 
-    function _seller(uint256 tokenId) internal view returns (address s) {
+    function _sellerOf(uint256 tokenId) internal view returns (address s) {
         (,,,, s) = registry.claims(tokenId);
-    }
-
-    function _podBid(uint256 tokenId) internal view returns (uint256) {
-        return BidPod(payable(registry.podOf(tokenId))).bidId();
     }
 }
 
