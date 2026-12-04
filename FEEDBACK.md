@@ -59,3 +59,46 @@ Blocking issue for the governed-buyer demo. Kernel evidence is on an Anvil Sepol
 
 Until this is resolved, Hokora runs **Uniswap-only**: the `GuardController` allow/reject demo is
 not part of the working path.
+
+## C2 ALLOWED — 60-minute timebox outcome (PARKED, ParticleCS dropped)
+
+### What was fixed during the timebox
+
+1. **`operationType` must be `CONTROLLER_CONFIG_BATCH`** (`0x2b9e8869…`). Passing all-zeros makes
+   `EngineBlox.executeTransaction` call the target with a bogus operation and record
+   `TxStatus.FAILED` while the outer transaction still succeeds — a silent no-op.
+2. **`executionSelector` for a config batch must be `executeGuardConfigBatch` (`0x0be9292f`)**, not
+   the entrypoint's own selector (`0xc696bdee`), or
+   `HandlerForSelectorMismatch(executionSelector, handlerSelector)`.
+3. **Meta-tx nonce must come from `getSignerNonce(signer)`**; the builder defaults to 0 →
+   `InvalidNonce(0, 1)`.
+4. **Guard config must be executed through the meta-tx entrypoint**, because
+   `requestAndApproveExecution` rejects `target == address(this)` with
+   `InternalFunctionNotAccessible(bytes4)` — self-targeting is only allowed for system macros.
+5. **RBAC grants need `roleConfigBatchRequestAndApprove`**, a separate entrypoint not present in the
+   `GuardController` ABI (it lives in the `RuntimeRBAC` ABI). Using the generic meta entrypoint
+   returns `FunctionNotFound`.
+
+With 1-5 applied, the guard config meta-tx **applies**: `getFunctionWhitelistTargets(0x60e4742d)`
+returns the whitelisted target, and a non-whitelisted selector still reverts
+`ResourceNotFound(bytes32)`.
+
+### What still blocks ALLOWED
+
+`requestAndApproveExecution` of the whitelisted selector reverts `NoPermission(broadcaster)`.
+`getActiveRolePermissions(BROADCASTER_ROLE)` shows grants for the guard/RBAC selectors but **not**
+for the runtime-registered target selector, even though the `roleConfigBatchRequestAndApprove`
+transaction mined successfully. As with the guard batch before fix #1, a successful transaction is
+not evidence the batch applied — the RBAC batch is apparently also failing internally
+(`TxExecutionResult` carries empty revert data).
+
+### Ask
+
+- A worked example of granting a **runtime-registered** selector to `BROADCASTER_ROLE` so
+  `requestAndApproveExecution` succeeds: which `actionType`/`data` layout, which
+  `operationType`, and whether the *metadata* action bit must also be set alongside bit 6.
+- Whether a freshly registered selector requires a separate `REGISTER_FUNCTION` on the RBAC side.
+
+**Decision:** ParticleCS is dropped from the working path (blueprint §8 kill condition). Hokora
+ships Uniswap-only; the buyer agent uses a plain EOA. Revisit only if the above is answered before
+submission and time remains.

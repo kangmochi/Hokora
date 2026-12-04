@@ -59,3 +59,17 @@ Drop ParticleCS if the scoped buyer call cannot be demonstrated within 4 hours o
 | Guard rejection error | `ResourceNotFound(bytes32)` | unregistered selector; not `NoPermission` |
 | Sepolia factory gas overlay | `100_000_000` | Anvil needs `--enable-tx-gas-limit --gas-limit 200000000` |
 | Fork block used for spike | `12266389` | public RPC dropped blocks without pinning |
+
+## D8 — ParticleCS dropped (Uniswap-only submission)
+
+After a 60-minute timebox on the Bloxchain `GuardController` allowed-path, the guard policy
+installs via meta-tx but `requestAndApproveExecution` still rejects the broadcaster with
+`NoPermission` for a runtime-registered selector. Per blueprint §8 ("if autonomous scoped
+execution cannot be made green in 4 hours, drop ParticleCS"), the submission is Uniswap-only:
+
+- The buyer agent signs and sends `buyBidClaim` from a plain EOA with a local budget cap.
+- The GuardController allowed/rejected demo is **not** part of the working path or the video.
+- Findings are preserved in `FEEDBACK.md` for the Bloxchain builder feedback form.
+
+Rationale: Core contracts + 19 fork tests are green; spending the remaining budget on a guard
+integration that the protocol itself makes hard to configure would risk the working demo.
