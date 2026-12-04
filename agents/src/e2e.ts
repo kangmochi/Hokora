@@ -1,0 +1,173 @@
+// E2E fixture orchestrator — runs the whole Hokora loop on a live network and records every tx.
+// Deterministic: same inputs, same call order, no LLM.
+//
+// Fixture: 1 auction, 3 bids, 2 listings, 1 purchase, 1 exit + finalize.
+// Usage: node src/e2e.ts <auction> <registry> [outFile]
+import fs from 'node:fs';
+import {
+  wallet,
+  REGISTRY_ABI,
+  CCA_ABI,
+  POD_ABI,
+  publicClient,
+  getClaim,
+  getBid,
+  isOutbid,
+  settlementHints,
+  log,
+  eth,
+  type Address,
+} from './lib.ts';
+
+const [auctionArg, registryArg, outArg] = process.argv.slice(2);
+if (!auctionArg || !registryArg) {
+  console.error('usage: node src/e2e.ts <auction> <registry> [out.json]');
+  process.exit(1);
+}
+
+const auction = auctionArg as Address;
+const registry = registryArg as Address;
+const outFile = outArg ?? 'deployments/sepolia.json';
+
+const { account, client } = wallet();
+const txs: Record<string, string> = {};
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function send(label: string, fn: () => Promise<`0x${string}`>) {
+  const hash = await fn();
+  const rc = await publicClient.waitForTransactionReceipt({ hash });
+  txs[label] = hash;
+  log('e2e', `${label}`, { tx: hash, status: rc.status });
+  if (rc.status !== 'success') throw new Error(`${label} reverted`);
+  return hash;
+}
+
+const start = await publicClient.readContract({ address: auction, abi: CCA_ABI, functionName: 'startBlock' });
+const end = await publicClient.readContract({ address: auction, abi: CCA_ABI, functionName: 'endBlock' });
+const claimBlock = await publicClient.readContract({ address: auction, abi: CCA_ABI, functionName: 'claimBlock' });
+log('e2e', 'auction window', { start: start.toString(), end: end.toString(), claimBlock: claimBlock.toString() });
+
+// ---------------------------------------------------------------- 3 bids (2 via claims, 1 rival)
+// Bid A: claim, low price -> will be outbid
+await send('bidA_createClaim', () =>
+  client.writeContract({
+    address: registry, abi: REGISTRY_ABI, functionName: 'createPodAndBid',
+    args: [auction, 1_000_000_000_000_000n, 1_000_000_000_000_000n, '0x'], value: 1_000_000_000_000_000n,
+  }));
+
+// Bid B: claim, higher price -> should survive above the clearing price
+await send('bidB_createClaim', () =>
+  client.writeContract({
+    address: registry, abi: REGISTRY_ABI, functionName: 'createPodAndBid',
+    args: [auction, 3_000_000_000_000_000n, 1_000_000_000_000_000n, '0x'], value: 1_000_000_000_000_000n,
+  }));
+
+// Bid C: rival bid straight on the CCA (no claim)
+await send('bidC_submitBid', () =>
+  client.writeContract({
+    address: auction, abi: [{ type: 'function', name: 'submitBid', stateMutability: 'payable',
+      inputs: [{ name: 'maxPriceQ96', type: 'uint256' }, { name: 'amount', type: 'uint128' },
+               { name: 'owner', type: 'address' }, { name: 'hookData', type: 'bytes' }],
+      outputs: [{ type: 'uint256' }] }] as const,
+    functionName: 'submitBid',
+    args: [5_000_000_000_000_000n, 2_000_000_000_000_000n, account.address, '0x'],
+    value: 2_000_000_000_000_000n,
+  }));
+
+await sleep(1000);
+const bidA = await publicClient.readContract({ address: await publicClient.readContract({ address: registry, abi: REGISTRY_ABI, functionName: 'podOf', args: [1n] }) as Address, abi: POD_ABI, functionName: 'bidId' });
+const bidB = await publicClient.readContract({ address: await publicClient.readContract({ address: registry, abi: REGISTRY_ABI, functionName: 'podOf', args: [2n] }) as Address, abi: POD_ABI, functionName: 'bidId' });
+log('e2e', 'bids', { A: bidA.toString(), B: bidB.toString() });
+
+// ---------------------------------------------------------------- wait for the auction to end
+let block = await publicClient.getBlockNumber();
+while (block <= end) {
+  const remaining = Number(end - block) * 12_000;
+  log('e2e', 'waiting for endBlock', { current: block.toString(), end: end.toString(), sleepMs: Math.min(remaining, 60_000) });
+  await sleep(Math.min(Math.max(remaining, 5_000), 60_000));
+  block = await publicClient.getBlockNumber();
+}
+
+// end-block checkpoint (the settlement agent would do this; the E2E does it explicitly so the
+// outbid signal below is readable on-chain)
+await send('checkpoint_end', () =>
+  client.writeContract({ address: auction, abi: CCA_ABI, functionName: 'checkpoint' }));
+
+const aOut = await isOutbid(auction, bidA);
+const bOut = await isOutbid(auction, bidB);
+log('e2e', 'outbid signal', { A: aOut.outbid, B: bOut.outbid, clearingPrice: aOut.clearingPrice.toString() });
+
+// ---------------------------------------------------------------- 2 listings
+const askA = 400_000_000_000_000n;
+const askB = 800_000_000_000_000n;
+await send('listA', () => client.writeContract({ address: registry, abi: REGISTRY_ABI, functionName: 'list', args: [1n, askA] }));
+await send('listB', () => client.writeContract({ address: registry, abi: REGISTRY_ABI, functionName: 'list', args: [2n, askB] }));
+
+// ---------------------------------------------------------------- 1 purchase (buyer wallet)
+const buyerPk = process.env.BUYER_PRIVATE_KEY;
+if (!buyerPk) {
+  log('e2e', 'BUYER_PRIVATE_KEY missing — skipping the purchase step (set it to run the full fixture)');
+} else {
+  const buyer = wallet('BUYER_PRIVATE_KEY');
+  await send('buyClaimA', () =>
+    buyer.client.writeContract({
+      address: registry, abi: REGISTRY_ABI, functionName: 'buyBidClaim', args: [1n, askA], value: askA,
+    }));
+  log('e2e', 'buyer now owns claim 1', { owner: await publicClient.readContract({ address: registry, abi: REGISTRY_ABI, functionName: 'ownerOf', args: [1n] }) });
+}
+
+// ---------------------------------------------------------------- exit + finalize both claims
+for (const [label, tokenId, bidId] of [['A', 1n, bidA], ['B', 2n, bidB]] as const) {
+  const claim = await getClaim(registry, tokenId);
+  if (claim.state !== 1) {
+    log('e2e', `claim ${label} not Active, skipping exit`);
+    continue;
+  }
+  const { lastFullyFilled, outbidBlock } = await settlementHints(auction, bidId as bigint);
+  log('e2e', `hints claim ${label}`, { lastFullyFilled: lastFullyFilled.toString(), outbidBlock: outbidBlock.toString() });
+  await send(`exit${label}`, () =>
+    client.writeContract({
+      address: registry, abi: REGISTRY_ABI, functionName: 'exit',
+      args: [tokenId, BigInt(lastFullyFilled), BigInt(outbidBlock)],
+    }));
+}
+
+block = await publicClient.getBlockNumber();
+while (block < claimBlock) {
+  const remaining = Number(claimBlock - block) * 12_000;
+  log('e2e', 'waiting for claimBlock', { current: block.toString(), claimBlock: claimBlock.toString() });
+  await sleep(Math.min(Math.max(remaining, 5_000), 60_000));
+  block = await publicClient.getBlockNumber();
+}
+
+for (const [label, tokenId] of [['A', 1n], ['B', 2n]] as const) {
+  const claim = await getClaim(registry, tokenId);
+  if (claim.state === 2) {
+    await send(`finalize${label}`, () =>
+      client.writeContract({ address: registry, abi: REGISTRY_ABI, functionName: 'finalize', args: [tokenId] }));
+  } else {
+    log('e2e', `claim ${label} state ${claim.state}, not finalizing`);
+  }
+}
+
+// ---------------------------------------------------------------- record
+const record = {
+  network: 'sepolia',
+  chainId: 11155111,
+  auction,
+  registry,
+  deployer: account.address,
+  auctionWindow: { start: Number(start), end: Number(end), claimBlock: Number(claimBlock) },
+  bids: { A: Number(bidA), B: Number(bidB) },
+  asks: { A: eth(askA), B: eth(askB) },
+  txExplorer: Object.fromEntries(
+    Object.entries(txs).map(([k, v]) => [k, `https://sepolia.etherscan.io/tx/${v}`]),
+  ),
+  txs,
+  at: new Date().toISOString(),
+};
+
+fs.mkdirSync('deployments', { recursive: true });
+fs.writeFileSync(outFile, JSON.stringify(record, null, 2));
+log('e2e', `wrote ${outFile}`, { txCount: Object.keys(txs).length });
+void getBid;

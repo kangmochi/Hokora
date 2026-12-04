@@ -1,0 +1,22 @@
+{
+  "name": "hokora-agents",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Deterministic seller / buyer / settlement agents for Hokora (no LLM in the core loop)",
+  "scripts": {
+    "seller": "tsx src/seller.ts",
+    "buyer": "tsx src/buyer.ts",
+    "settlement": "tsx src/settlement.ts",
+    "e2e": "tsx src/e2e.ts"
+  },
+  "dependencies": {
+    "dotenv": "^17.0.0",
+    "viem": "^2.20.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}
