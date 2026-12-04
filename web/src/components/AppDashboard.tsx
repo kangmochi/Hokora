@@ -277,9 +277,24 @@ export function AppDashboard({
             </div>
           )}
 
-          {/* Top Mode Bar: Live Sepolia vs Safe Interactive Demo + Last Updated (Audit P3 #12) */}
+          {/* Top Mode Bar: Explicit Active Mode Badge + Clean Mode Switcher (Audit P2) */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
+              <span
+                className="min-h-[40px] px-3.5 py-1.5 rounded-full text-xs mono font-semibold inline-flex items-center gap-2"
+                style={{
+                  background: mode === 'demo' ? 'var(--accent-soft)' : 'var(--emerald-soft)',
+                  color: mode === 'demo' ? 'var(--accent)' : 'var(--emerald)',
+                  border: `1px solid ${mode === 'demo' ? 'var(--accent)' : 'var(--emerald)'}`,
+                }}
+              >
+                <span
+                  className="w-1.5 h-1.5 rounded-full"
+                  style={{ background: mode === 'demo' ? 'var(--accent)' : 'var(--emerald)' }}
+                />
+                {mode === 'demo' ? 'DEMO MODE · SIMULATED' : 'SEPOLIA · ON-CHAIN'}
+              </span>
+
               <div
                 className="p-1 rounded-full flex text-xs mono"
                 style={{ background: 'var(--bg-elev)', border: '1px solid var(--line)' }}
@@ -287,26 +302,26 @@ export function AppDashboard({
                 <button
                   aria-pressed={mode === 'sepolia'}
                   onClick={() => setMode('sepolia')}
-                  className="min-h-[40px] px-3.5 py-1 rounded-full cursor-pointer transition-all"
+                  className="min-h-[44px] px-3.5 py-1 rounded-full cursor-pointer transition-all"
                   style={{
-                    background: mode === 'sepolia' ? 'var(--emerald)' : 'transparent',
-                    color: mode === 'sepolia' ? '#090A0E' : 'var(--muted)',
+                    background: mode === 'sepolia' ? 'var(--pill-bg)' : 'transparent',
+                    color: mode === 'sepolia' ? 'var(--pill-ink)' : 'var(--muted)',
                     fontWeight: mode === 'sepolia' ? 600 : 400,
                   }}
                 >
-                  ● Live Sepolia
+                  Sepolia
                 </button>
                 <button
                   aria-pressed={mode === 'demo'}
                   onClick={() => setMode('demo')}
-                  className="min-h-[40px] px-3.5 py-1 rounded-full cursor-pointer transition-all"
+                  className="min-h-[44px] px-3.5 py-1 rounded-full cursor-pointer transition-all"
                   style={{
-                    background: mode === 'demo' ? 'var(--accent)' : 'transparent',
-                    color: mode === 'demo' ? '#fff' : 'var(--muted)',
+                    background: mode === 'demo' ? 'var(--pill-bg)' : 'transparent',
+                    color: mode === 'demo' ? 'var(--pill-ink)' : 'var(--muted)',
                     fontWeight: mode === 'demo' ? 600 : 400,
                   }}
                 >
-                  Interactive Demo (Gas-Free)
+                  Interactive Demo
                 </button>
               </div>
               <button
@@ -357,7 +372,7 @@ export function AppDashboard({
               </div>
               <div className="card-soft p-4">
                 <div className="text-xs mono" style={{ color: 'var(--muted)' }}>
-                  Sepolia Block
+                  {mode === 'sepolia' ? 'Live Sepolia Block' : 'Snapshot Block (Replay)'}
                 </div>
                 <div className="text-xl font-semibold mono mt-1">
                   {mode === 'sepolia' && snapshot

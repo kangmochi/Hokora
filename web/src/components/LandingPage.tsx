@@ -212,7 +212,7 @@ export function LandingPage({ snapshot, onLaunchApp }: LandingPageProps) {
               </div>
               <button
                 onClick={onLaunchApp}
-                className="min-h-[44px] px-5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer shrink-0 transition-opacity hover:opacity-90"
+                className="min-h-[44px] px-5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer shrink-0 transition-opacity hover:opacity-90 focus:outline-2 focus:outline-offset-2 focus:outline-[var(--accent)]"
                 style={{ background: 'var(--accent)', color: '#fff' }}
               >
                 Open Dashboard →

@@ -162,7 +162,7 @@ export function App() {
             <button
               aria-current={route === 'landing' ? 'page' : undefined}
               onClick={() => navigate('landing')}
-              className="min-h-[36px] px-3 sm:px-3.5 py-1.5 rounded-full cursor-pointer transition-all"
+              className="min-h-[44px] min-w-[44px] px-3 sm:px-3.5 py-2 rounded-full cursor-pointer transition-all"
               style={{
                 background: route === 'landing' ? 'var(--pill-bg)' : 'transparent',
                 color: route === 'landing' ? 'var(--pill-ink)' : 'var(--muted)',
@@ -174,7 +174,7 @@ export function App() {
             <button
               aria-current={route === 'app' ? 'page' : undefined}
               onClick={() => navigate('app')}
-              className="min-h-[36px] px-3 sm:px-3.5 py-1.5 rounded-full cursor-pointer transition-all"
+              className="min-h-[44px] min-w-[44px] px-3 sm:px-3.5 py-2 rounded-full cursor-pointer transition-all"
               style={{
                 background: route === 'app' ? 'var(--pill-bg)' : 'transparent',
                 color: route === 'app' ? 'var(--pill-ink)' : 'var(--muted)',
@@ -188,11 +188,13 @@ export function App() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => setTheme((t) => (t === 'night' ? 'day' : 'night'))}
-              className="orb-toggle shrink-0"
+              className="orb-toggle-btn shrink-0"
               aria-label={`Switch to ${theme === 'night' ? 'Day' : 'Night'} theme`}
               title="Switch Day (Warm Washi) / Night (Obsidian)"
             >
-              <span className="orb-thumb">{theme === 'night' ? '☾' : '☀'}</span>
+              <span className="orb-toggle">
+                <span className="orb-thumb">{theme === 'night' ? '☾' : '☀'}</span>
+              </span>
             </button>
 
             {/* Hide Launch App CTA on mobile landing (<640px) so 390px header never clips; always show Connect Wallet on /app */}

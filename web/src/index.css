@@ -72,6 +72,10 @@ html, body {
 }
 
 /* Global high-contrast keyboard focus ring (WCAG 2.2) */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+[role="button"]:focus-visible,
 :focus-visible {
   outline: 2px solid var(--accent) !important;
   outline-offset: 3px !important;
@@ -132,16 +136,25 @@ html, body {
   50% { transform: translateX(-50%) scale(1.07) translateY(12px); opacity: 1; }
 }
 
-/* Refractive Orb Day/Night Toggle */
+/* Refractive Orb Day/Night Toggle (44px+ accessible touch target wrapper) */
+.orb-toggle-btn {
+  min-width: 58px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  border-radius: 9999px;
+}
 .orb-toggle {
   width: 58px;
   height: 30px;
   border-radius: 9999px;
   border: 1px solid var(--line-hi);
   position: relative;
-  cursor: pointer;
   transition: background 0.35s ease;
   overflow: hidden;
+  display: block;
 }
 .hk[data-theme="night"] .orb-toggle { background: linear-gradient(135deg, #0D1020, #23182B); }
 .hk[data-theme="day"] .orb-toggle { background: linear-gradient(135deg, #FCE4C8, #D9E8F6); }
