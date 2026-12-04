@@ -129,20 +129,35 @@ export async function settlementHints(cca: Address, bidId: bigint, fromBlock?: b
     fromBlock: start, toBlock: latest,
   } as Parameters<typeof publicClient.getLogs>[0]);
 
+  const checkpoints = logs
+    .map((l) => (l as { args?: { blockNumber: bigint; clearingPriceQ96: bigint } }).args)
+    .filter((a): a is { blockNumber: bigint; clearingPriceQ96: bigint } => !!a)
+    .sort((a, b) => (a.blockNumber < b.blockNumber ? -1 : 1));
+
+  // `lastFullyFilledCheckpointBlock` must be a checkpoint where the bid was still fully filled,
+  // and the NEXT checkpoint must already be at/above the bid's max price (that is what makes the
+  // bid "outbid"). The bid's own start block always satisfies the first half.
   let lastFullyFilled = bid.startBlock;
   let outbidBlock = 0n;
-  for (const l of logs) {
-    const args = (l as { args?: { blockNumber: bigint; clearingPriceQ96: bigint } }).args;
-    if (!args) continue;
-    const { blockNumber, clearingPriceQ96 } = args;
-    if (clearingPriceQ96 < bid.maxPrice) {
-      lastFullyFilled = blockNumber; // still fully filled at this checkpoint
+
+  for (const cp of checkpoints) {
+    if (cp.clearingPriceQ96 < bid.maxPrice) {
+      // still fully filled here: a valid `lastFullyFilled` candidate
+      lastFullyFilled = cp.blockNumber;
     } else if (outbidBlock === 0n) {
-      outbidBlock = blockNumber; // first checkpoint where the bid is no longer fully filled
+      // first checkpoint at/above the bid price: this is the outbid block
+      outbidBlock = cp.blockNumber;
+      break;
     }
   }
-  // Never claim a "last fully filled" block before the bid existed.
-  if (lastFullyFilled < bid.startBlock) lastFullyFilled = bid.startBlock;
+
+  // The CCA requires lastFullyFilled's successor to be the outbid checkpoint. If we have no later
+  // fully-filled checkpoint before the outbid point, fall back to the bid's start block.
+  const nextAfter = checkpoints.find((c) => c.blockNumber > lastFullyFilled);
+  if (outbidBlock === 0n || !nextAfter || nextAfter.blockNumber !== outbidBlock) {
+    lastFullyFilled = bid.startBlock;
+  }
+
   return { lastFullyFilled, outbidBlock, bid };
 }
 

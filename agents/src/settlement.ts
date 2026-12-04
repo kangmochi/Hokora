@@ -55,12 +55,27 @@ if (claim.state === 1) {
     outbidBlock: outbidBlock.toString(),
   });
 
-  const hash = await client.writeContract({
-    address: registry,
-    abi: REGISTRY_ABI,
-    functionName: 'exit',
-    args: [tokenId, BigInt(lastFullyFilled), BigInt(outbidBlock)],
-  });
+  let hash;
+  try {
+    hash = await client.writeContract({
+      address: registry,
+      abi: REGISTRY_ABI,
+      functionName: 'exit',
+      args: [tokenId, BigInt(lastFullyFilled), BigInt(outbidBlock)],
+      gas: 3_000_000n,
+    });
+  } catch (e) {
+    // CCA rejects stale hints; the bid's own start block is always a valid fully-filled anchor
+    log('settlement', 'exit failed, retrying with startBlock hint', { reason: (e as { shortMessage?: string }).shortMessage });
+    const bid = await settlementHints(auction, bidId);
+    hash = await client.writeContract({
+      address: registry,
+      abi: REGISTRY_ABI,
+      functionName: 'exit',
+      args: [tokenId, BigInt(bid.bid.startBlock), BigInt(outbidBlock)],
+      gas: 3_000_000n,
+    });
+  }
   const rc = await publicClient.waitForTransactionReceipt({ hash });
   log('settlement', `exit tx ${hash}`, { status: rc.status });
   if (rc.status !== 'success') process.exit(1);

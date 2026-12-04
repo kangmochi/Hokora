@@ -74,12 +74,23 @@ contract Deploy is Script {
 
         // `create()` does not pull the tokens: the auction must be funded and told about it,
         // otherwise every submitBid reverts TokensNotReceived.
+        // NOTE: call through an explicit interface (not `ContinuousClearingAuction(address)`):
+        // with the concrete type Foundry's broadcaster can leave these two calls with a null hash
+        // and never send them, which silently leaves the auction unfunded.
         t.transfer(auction, TOKEN_SUPPLY);
-        ContinuousClearingAuction(auction).onTokensReceived();
+        IAuctionLike(auction).onTokensReceived();
+
+        require(IAuctionLike(auction).totalSupply() == TOKEN_SUPPLY, "auction tokens not received");
+        require(t.balanceOf(auction) == TOKEN_SUPPLY, "auction not funded");
         console.log("tokens delivered", TOKEN_SUPPLY);
 
         vm.stopBroadcast();
     }
+}
+
+interface IAuctionLike {
+    function onTokensReceived() external;
+    function totalSupply() external view returns (uint128);
 }
 
 contract DemoToken {

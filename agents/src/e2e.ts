@@ -33,6 +33,11 @@ const { account, client } = wallet();
 const txs: Record<string, string> = {};
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+const SUBMIT_BID_ABI = [{ type: 'function', name: 'submitBid', stateMutability: 'payable',
+  inputs: [{ name: 'maxPriceQ96', type: 'uint256' }, { name: 'amount', type: 'uint128' },
+           { name: 'owner', type: 'address' }, { name: 'hookData', type: 'bytes' }],
+  outputs: [{ type: 'uint256' }] }] as const;
+
 async function send(label: string, fn: () => Promise<`0x${string}`>) {
   const hash = await fn();
   const rc = await publicClient.waitForTransactionReceipt({ hash });
@@ -63,6 +68,7 @@ await send('bidA_createClaim', () =>
   client.writeContract({
     address: registry, abi: REGISTRY_ABI, functionName: 'createPodAndBid',
     args: [auction, 1_000_000_000_000_000n, 1_000_000_000_000_000n, '0x'], value: 1_000_000_000_000_000n,
+    gas: 5_000_000n,
   }));
 
 // Bid B: claim, higher price -> should survive above the clearing price
@@ -70,24 +76,60 @@ await send('bidB_createClaim', () =>
   client.writeContract({
     address: registry, abi: REGISTRY_ABI, functionName: 'createPodAndBid',
     args: [auction, 3_000_000_000_000_000n, 1_000_000_000_000_000n, '0x'], value: 1_000_000_000_000_000n,
+    gas: 5_000_000n,
   }));
 
-// Bid C: rival bid straight on the CCA (no claim)
-await send('bidC_submitBid', () =>
-  client.writeContract({
-    address: auction, abi: [{ type: 'function', name: 'submitBid', stateMutability: 'payable',
-      inputs: [{ name: 'maxPriceQ96', type: 'uint256' }, { name: 'amount', type: 'uint128' },
-               { name: 'owner', type: 'address' }, { name: 'hookData', type: 'bytes' }],
-      outputs: [{ type: 'uint256' }] }] as const,
-    functionName: 'submitBid',
-    args: [5_000_000_000_000_000n, 2_000_000_000_000_000n, account.address, '0x'],
-    value: 2_000_000_000_000_000n,
-  }));
+// Bid C: rival bid straight on the CCA (no claim), from its OWN wallet when provided.
+// The rival is what pushes the clearing price up so bids A/B go outbid — the listing trigger.
+const rivalPk = process.env.RIVAL_PRIVATE_KEY;
+let rivalAddress = account.address;
+if (rivalPk) {
+  const rival = wallet('RIVAL_PRIVATE_KEY');
+  rivalAddress = rival.account.address;
+  if (rivalAddress === account.address) throw new Error('RIVAL_PRIVATE_KEY equals PRIVATE_KEY');
+  log('e2e', 'rival wallet', { address: rivalAddress });
+  await send('bidC_submitBid', () =>
+    rival.client.writeContract({
+      address: auction, abi: SUBMIT_BID_ABI,
+      functionName: 'submitBid',
+      args: [5_000_000_000_000_000n, 2_000_000_000_000_000n, rivalAddress, '0x'],
+      value: 2_000_000_000_000_000n,
+      gas: 5_000_000n,
+    }));
+} else {
+  log('e2e', 'RIVAL_PRIVATE_KEY missing — Bid C falls back to the seller wallet');
+  await send('bidC_submitBid', () =>
+    client.writeContract({
+      address: auction, abi: SUBMIT_BID_ABI,
+      functionName: 'submitBid',
+      args: [5_000_000_000_000_000n, 2_000_000_000_000_000n, rivalAddress, '0x'],
+      value: 2_000_000_000_000_000n,
+      gas: 5_000_000n,
+    }));
+}
 
 await sleep(1000);
-const bidA = await publicClient.readContract({ address: await publicClient.readContract({ address: registry, abi: REGISTRY_ABI, functionName: 'podOf', args: [1n] }) as Address, abi: POD_ABI, functionName: 'bidId' });
-const bidB = await publicClient.readContract({ address: await publicClient.readContract({ address: registry, abi: REGISTRY_ABI, functionName: 'podOf', args: [2n] }) as Address, abi: POD_ABI, functionName: 'bidId' });
+
+// Resolve bid ids from the PodAndBidCreated events emitted by the two createPodAndBid calls.
+// Reading podOf() immediately after broadcast can hit a not-yet-visible state, and the event is the
+// authoritative record anyway.
+const created = await publicClient.getLogs({
+  address: registry, abi: REGISTRY_ABI, eventName: 'PodAndBidCreated',
+  fromBlock: start > 100n ? start - 100n : 0n, toBlock: await publicClient.getBlockNumber(),
+} as Parameters<typeof publicClient.getLogs>[0]);
+
+const bidByToken = new Map<string, bigint>();
+for (const l of created) {
+  const args = (l as { args?: { tokenId: bigint; bidId: bigint } }).args;
+  if (args) bidByToken.set(args.tokenId.toString(), args.bidId);
+}
+const bidA = bidByToken.get('1');
+const bidB = bidByToken.get('2');
+if (bidA === undefined || bidB === undefined) {
+  throw new Error(`could not resolve bid ids from PodAndBidCreated (found ${bidByToken.size})`);
+}
 log('e2e', 'bids', { A: bidA.toString(), B: bidB.toString() });
+void POD_ABI;
 
 // ---------------------------------------------------------------- trade WHILE the auction runs
 // This is the product thesis: a claim on a still-locked CCA bid changes hands before settlement.
@@ -146,11 +188,24 @@ for (const [label, tokenId, bidId] of [['A', 1n, bidA], ['B', 2n, bidB]] as cons
   }
   const { lastFullyFilled, outbidBlock } = await settlementHints(auction, bidId as bigint);
   log('e2e', `hints claim ${label}`, { lastFullyFilled: lastFullyFilled.toString(), outbidBlock: outbidBlock.toString() });
-  await send(`exit${label}`, () =>
-    client.writeContract({
-      address: registry, abi: REGISTRY_ABI, functionName: 'exit',
-      args: [tokenId, BigInt(lastFullyFilled), BigInt(outbidBlock)],
-    }));
+  try {
+    await send(`exit${label}`, () =>
+      client.writeContract({
+        address: registry, abi: REGISTRY_ABI, functionName: 'exit',
+        args: [tokenId, BigInt(lastFullyFilled), BigInt(outbidBlock)],
+        gas: 3_000_000n,
+      }));
+  } catch (e) {
+    // CCA hint validation is strict; the bid's start block is always a valid anchor
+    log('e2e', `exit${label} rejected, retrying with startBlock hint`, { reason: (e as { shortMessage?: string }).shortMessage });
+    const bid = await getBid(auction, bidId as bigint);
+    await send(`exit${label}_retry`, () =>
+      client.writeContract({
+        address: registry, abi: REGISTRY_ABI, functionName: 'exit',
+        args: [tokenId, BigInt(bid.startBlock), BigInt(outbidBlock)],
+        gas: 3_000_000n,
+      }));
+  }
 }
 
 block = await publicClient.getBlockNumber();
@@ -178,6 +233,7 @@ const record = {
   auction,
   registry,
   deployer: account.address,
+  rival: rivalAddress,
   auctionWindow: { start: Number(start), end: Number(end), claimBlock: Number(claimBlock) },
   bids: { A: Number(bidA), B: Number(bidB) },
   asks: { A: eth(askA), B: eth(askB) },
