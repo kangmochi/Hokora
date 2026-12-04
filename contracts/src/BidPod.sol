@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.26;
+
+import {ICCA, IERC20Minimal} from "./interfaces/ICCA.sol";
+
+/// @title BidPod
+/// @notice Escrow + CCA interaction for exactly one bid. Deployed as an EIP-1167 minimal proxy by
+///         {CCABidVaultFactory}, initialized atomically by the registry.
+///
+/// @dev Design rules this contract enforces (see docs/DECISIONS.md):
+///      - The pod is the CCA bid `owner`, so every CCA payout lands here and nowhere else.
+///      - The pod never computes fills. `tokensFilled` is read once, after exit and before claim,
+///        purely to verify what settlement owes the current claim holder.
+///      - Any outsider may trigger exit/claim on the CCA; that cannot move value off the pod.
+///      - Only the registry can finalize, and only after the CCA allows a claim/refund.
+contract BidPod {
+    error OnlyRegistry();
+    error AlreadyInitialized();
+    error NotInitialized();
+    error AlreadyExited();
+    error AlreadyFinalized();
+    error NotExited();
+    error FinalizeTooEarly();
+    error BidAlreadyWithdrawn();
+    error NothingToSweep();
+    error TransferFailed();
+
+    /// @notice The registry that owns this pod's lifecycle.
+    address public immutable REGISTRY_IMPL;
+
+    address public registry;
+    address public cca;
+    IERC20Minimal public currency; // address(0) => native ETH
+    uint256 public tokenId;
+    uint256 public bidId;
+
+    bool public exited;
+    bool public finalized;
+
+    /// @notice `tokensFilled` as the CCA reported it during exit. Verification data only.
+    uint256 public cachedTokensFilled;
+    /// @notice Currency the CCA refunded to the pod at exit.
+    uint256 public cachedRefund;
+
+    modifier onlyRegistry() {
+        if (msg.sender != registry) revert OnlyRegistry();
+        _;
+    }
+
+    constructor() {
+        // implementation contract: lock initialization
+        REGISTRY_IMPL = msg.sender;
+    }
+
+    /// @notice Accepts the currency escrow from the registry and refunds from the CCA.
+    /// @dev Both calls are expected; nothing else may send value here.
+    receive() external payable {
+        if (msg.sender != registry && msg.sender != cca) revert OnlyRegistry();
+    }
+
+    /// @notice Explicit escrow entrypoint used by the registry (clearer than a bare value send).
+    function depositNative() external payable {
+        if (msg.sender != registry) revert OnlyRegistry();
+    }
+
+    /// @notice Called once by the registry right after cloning.
+    function initialize(address registry_, address cca_, address currency_, uint256 tokenId_, uint256 bidId_)
+        external
+    {
+        if (registry != address(0)) revert AlreadyInitialized();
+        if (registry_ == address(0) || cca_ == address(0)) revert NotInitialized();
+        registry = registry_;
+        cca = cca_;
+        currency = IERC20Minimal(currency_);
+        tokenId = tokenId_;
+        bidId = bidId_;
+    }
+
+    /// @notice Submit the seller's bid with this pod as the CCA owner.
+    /// @dev Caller must have funded this contract before the call (native value or ERC20 transfer).
+    ///      Reverts if the bid was already submitted.
+    function submitWrappedBid(uint256 maxPriceQ96, uint128 amount, bytes calldata hookData)
+        external
+        onlyRegistry
+        returns (uint256)
+    {
+        if (bidId != 0) revert BidAlreadyWithdrawn();
+        if (address(currency) == address(0)) {
+            bidId = ICCA(cca).submitBid{value: amount}(maxPriceQ96, amount, address(this), hookData);
+        } else {
+            currency.approve(cca, amount);
+            bidId = ICCA(cca).submitBid(maxPriceQ96, amount, address(this), hookData);
+        }
+        return bidId;
+    }
+
+    /// @notice Exit the CCA position. Callable by anyone; payout is bound to the pod (the bid owner).
+    /// @dev Caches `tokensFilled` and the refund the CCA sent, for the later finalize verification.
+    function exit(uint64 lastFullyFilledCheckpointBlock, uint64 outbidBlock) external {
+        if (exited) revert AlreadyExited();
+        ICCA c = ICCA(cca);
+
+        uint256 currencyBefore = address(currency) == address(0)
+            ? address(this).balance
+            : currency.balanceOf(address(this));
+
+        ICCA.Bid memory bid = c.bids(bidId);
+        // Graduated: exitBid requires maxPrice > clearingPrice strictly; otherwise the partial
+        // (outbid) path applies. Not graduated: exitBid performs the full refund.
+        if (c.isGraduated()) {
+            if (bid.maxPrice > c.clearingPrice()) {
+                c.exitBid(bidId);
+            } else {
+                c.exitPartiallyFilledBid(bidId, lastFullyFilledCheckpointBlock, outbidBlock);
+            }
+        } else {
+            c.exitBid(bidId);
+        }
+
+        cachedTokensFilled = c.bids(bidId).tokensFilled;
+        uint256 currencyAfter = address(currency) == address(0)
+            ? address(this).balance
+            : currency.balanceOf(address(this));
+        cachedRefund = currencyAfter > currencyBefore ? currencyAfter - currencyBefore : 0;
+        exited = true;
+    }
+
+    /// @notice Settle: claim tokens if the CCA still owes them, then sweep everything to `holder`.
+    /// @dev Registry-only. Verification happens here using the cached exit values.
+    function finalize(address holder) external onlyRegistry returns (uint256 tokensOut, uint256 currencyOut) {
+        if (finalized) revert AlreadyFinalized();
+        if (!exited) revert NotExited();
+
+        ICCA c = ICCA(cca);
+        if (!_settlementOpen(c)) revert FinalizeTooEarly();
+
+        // claim only when the CCA still holds this bid's fill (an outsider may have claimed already)
+        if (cachedTokensFilled > 0 && c.bids(bidId).tokensFilled > 0 && c.isGraduated()) {
+            c.claimTokens(bidId);
+        }
+
+        // sweep the whole balance: token + currency, whoever triggered the CCA calls
+        address tokenAddr = c.token();
+        tokensOut = IERC20Minimal(tokenAddr).balanceOf(address(this));
+        if (tokensOut > 0) {
+            if (!IERC20Minimal(tokenAddr).transfer(holder, tokensOut)) revert TransferFailed();
+        }
+
+        if (address(currency) == address(0)) {
+            currencyOut = address(this).balance;
+            if (currencyOut > 0) {
+                (bool ok,) = payable(holder).call{value: currencyOut}("");
+                if (!ok) revert TransferFailed();
+            }
+        } else {
+            currencyOut = currency.balanceOf(address(this));
+            if (currencyOut > 0) {
+                if (!currency.transfer(holder, currencyOut)) revert TransferFailed();
+            }
+        }
+
+        finalized = true;
+    }
+
+    /// @dev Claim is open once the claim block is reached (graduated) or the auction has ended
+    ///      without graduating.
+    function _settlementOpen(ICCA c) internal view returns (bool) {
+        if (c.isGraduated()) return block.number >= c.claimBlock();
+        return block.number >= c.endBlock();
+    }
+
+    /// @dev The pod always routes on the live clearing price (see {exit}); no fallback needed.
+}

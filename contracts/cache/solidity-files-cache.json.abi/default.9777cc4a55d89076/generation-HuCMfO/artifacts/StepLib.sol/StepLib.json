@@ -1,0 +1,1 @@
+{"abi":[{"type":"function","name":"UINT64_SIZE","inputs":[],"outputs":[{"name":"","type":"uint256","internalType":"uint256"}],"stateMutability":"view"},{"type":"error","name":"StepLib__InvalidOffsetNotAtStepBoundary","inputs":[]},{"type":"error","name":"StepLib__InvalidOffsetTooLarge","inputs":[]}],"id":39}

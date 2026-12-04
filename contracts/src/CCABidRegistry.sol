@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.26;
+
+import {ERC721Minimal} from "./ERC721Minimal.sol";
+import {ICCA, IERC20Minimal} from "./interfaces/ICCA.sol";
+import {BidPod} from "./BidPod.sol";
+
+/// @title CCABidRegistry
+/// @notice Single ERC-721 collection + marketplace entrypoint for claims on locked CCA bids.
+///
+/// State machine (blueprint v2.1 §3.2):
+///   Active --exit()--> ExitedAwaitingClaim --finalize()--> Settled
+///   Active --withdraw()--> Refunded          (auction ended without graduating)
+///
+/// @dev Invariants:
+///      - The NFT is burned only inside `finalize` / `withdraw`, never at `exit`.
+///      - `exit` performs only the CCA exit and caches `tokensFilled` for verification.
+///      - Settlement sweeps to `ownerOf(tokenId)` at execution time: the latest holder always wins.
+///      - State-changing functions follow checks-effects-interactions; external calls (NFT
+///        transfer hook, pod sweep) happen after state is written.
+contract CCABidRegistry is ERC721Minimal {
+    enum ClaimState {
+        None,
+        Active,
+        ExitedAwaitingClaim,
+        Settled,
+        Refunded
+    }
+
+    struct Claim {
+        address pod;
+        uint256 askPrice;
+        bool listed;
+        ClaimState state;
+    }
+
+    error BidNotOpen();
+    error WrongCurrency();
+    error NotClaimOwner();
+    error ClaimNotActive();
+    error ClaimNotListed();
+    error ClaimAlreadyListed();
+    error AskPriceTooHigh();
+    error IncorrectPayment();
+    error SelfPurchase();
+    error NotExited();
+    error AlreadyExited();
+    error NothingToDo();
+    error AuctionGraduated();
+    error SettlementTooEarly();
+    error TransferFailed();
+    error CloneFailed();
+    error Reentrancy();
+
+    event PodAndBidCreated(uint256 indexed tokenId, address indexed pod, address indexed cca, uint256 bidId);
+    event ClaimListed(uint256 indexed tokenId, address indexed seller, uint256 askPrice);
+    event ClaimListingCancelled(uint256 indexed tokenId);
+    event ClaimPurchased(uint256 indexed tokenId, address indexed seller, address indexed buyer, uint256 price);
+    event ClaimExited(uint256 indexed tokenId, uint256 tokensFilled);
+    event ClaimSettled(uint256 indexed tokenId, address indexed holder, uint256 tokensOut, uint256 currencyOut);
+    event ClaimRefunded(uint256 indexed tokenId, address indexed holder, uint256 currencyOut);
+
+    /// @notice Currency bids are denominated in (address(0) = native ETH).
+    address public immutable CURRENCY;
+    /// @notice EIP-1167 implementation every pod clone delegates to.
+    address public immutable POD_IMPL;
+
+    uint256 public nextTokenId = 1;
+
+    mapping(uint256 => Claim) public claims;
+
+    uint256 private _locked;
+
+    modifier nonReentrant() {
+        if (_locked != 0) revert Reentrancy();
+        _locked = 1;
+        _;
+        _locked = 0;
+    }
+
+    constructor(address currency_, address podImpl_) ERC721Minimal("Hokora Bid Claims", "HOKORA") {
+        CURRENCY = currency_;
+        POD_IMPL = podImpl_;
+    }
+
+    // ------------------------------------------------------------------ create
+
+    /// @notice Clone a pod, submit the bid with the pod as CCA owner, mint the claim to the seller.
+    /// @dev Native currency: `msg.value == amount`. ERC20: registry needs `amount` allowance.
+    function createPodAndBid(address cca, uint256 maxPriceQ96, uint128 amount, bytes calldata hookData)
+        external
+        payable
+        nonReentrant
+        returns (uint256 tokenId, address pod, uint256 bidId)
+    {
+        if (CURRENCY == address(0)) {
+            if (msg.value != amount) revert IncorrectPayment();
+        } else if (msg.value != 0) {
+            revert WrongCurrency();
+        }
+        if (ICCA(cca).currency() != CURRENCY) revert WrongCurrency();
+        if (block.number >= ICCA(cca).endBlock()) revert BidNotOpen();
+
+        tokenId = nextTokenId++;
+        pod = _clone(POD_IMPL);
+        if (pod == address(0)) revert CloneFailed();
+
+        BidPod(payable(pod)).initialize(address(this), cca, CURRENCY, tokenId, 0);
+
+        if (CURRENCY == address(0)) {
+            BidPod(payable(pod)).depositNative{value: amount}();
+        } else if (!IERC20Minimal(CURRENCY).transferFrom(msg.sender, pod, amount)) {
+            revert TransferFailed();
+        }
+
+        bidId = BidPod(payable(pod)).submitWrappedBid(maxPriceQ96, amount, hookData);
+
+        claims[tokenId] = Claim({pod: pod, askPrice: 0, listed: false, state: ClaimState.Active});
+        _mint(msg.sender, tokenId);
+
+        emit PodAndBidCreated(tokenId, pod, cca, bidId);
+    }
+
+    // ------------------------------------------------------------------ marketplace
+
+    function list(uint256 tokenId, uint256 askPrice) external {
+        Claim storage c = claims[tokenId];
+        if (c.state != ClaimState.Active) revert ClaimNotActive();
+        if (ownerOf(tokenId) != msg.sender) revert NotClaimOwner();
+        if (c.listed) revert ClaimAlreadyListed();
+
+        c.listed = true;
+        c.askPrice = askPrice;
+        emit ClaimListed(tokenId, msg.sender, askPrice);
+    }
+
+    function cancelListing(uint256 tokenId) external {
+        Claim storage c = claims[tokenId];
+        if (ownerOf(tokenId) != msg.sender) revert NotClaimOwner();
+        if (!c.listed) revert ClaimNotListed();
+
+        c.listed = false;
+        c.askPrice = 0;
+        emit ClaimListingCancelled(tokenId);
+    }
+
+    /// @notice Atomic purchase: check slippage, move currency to the seller, move the NFT.
+    function buyBidClaim(uint256 tokenId, uint256 maxAskPrice) external payable nonReentrant {
+        Claim storage c = claims[tokenId];
+        if (c.state != ClaimState.Active) revert ClaimNotActive();
+        if (!c.listed) revert ClaimNotListed();
+
+        uint256 price = c.askPrice;
+        if (price > maxAskPrice) revert AskPriceTooHigh();
+
+        address seller = ownerOf(tokenId);
+        if (seller == msg.sender) revert SelfPurchase();
+
+        if (CURRENCY == address(0)) {
+            if (msg.value != price) revert IncorrectPayment();
+        } else {
+            if (msg.value != 0) revert WrongCurrency();
+            if (!IERC20Minimal(CURRENCY).transferFrom(msg.sender, seller, price)) revert TransferFailed();
+        }
+
+        // effects before the NFT transfer (which may call the receiver hook)
+        c.listed = false;
+        c.askPrice = 0;
+        _transfer(seller, msg.sender, tokenId);
+
+        if (CURRENCY == address(0)) {
+            (bool ok,) = payable(seller).call{value: price}("");
+            if (!ok) revert TransferFailed();
+        }
+
+        emit ClaimPurchased(tokenId, seller, msg.sender, price);
+    }
+
+    // ------------------------------------------------------------------ settlement
+
+    /// @notice Perform the CCA exit. Permissionless: the payout is bound to the pod, not the caller.
+    function exit(uint256 tokenId, uint64 lastFullyFilledCheckpointBlock, uint64 outbidBlock) external nonReentrant {
+        Claim storage c = claims[tokenId];
+        if (c.state != ClaimState.Active) revert AlreadyExited();
+
+        c.state = ClaimState.ExitedAwaitingClaim;
+        c.listed = false;
+
+        BidPod(payable(c.pod)).exit(lastFullyFilledCheckpointBlock, outbidBlock);
+        emit ClaimExited(tokenId, BidPod(payable(c.pod)).cachedTokensFilled());
+    }
+
+    /// @notice Claim if needed, sweep token + currency to the current holder, then burn the NFT.
+    /// @dev Reverts until the CCA permits claim (claimBlock after graduation, endBlock otherwise).
+    function finalize(uint256 tokenId) external nonReentrant returns (uint256 tokensOut, uint256 currencyOut) {
+        Claim storage c = claims[tokenId];
+        if (c.state != ClaimState.ExitedAwaitingClaim) revert NotExited();
+
+        address holder = ownerOf(tokenId);
+        c.state = ClaimState.Settled;
+
+        (tokensOut, currencyOut) = BidPod(payable(c.pod)).finalize(holder);
+        _burn(tokenId);
+
+        emit ClaimSettled(tokenId, holder, tokensOut, currencyOut);
+    }
+
+    /// @notice Refund path for an auction that never graduated, after it has ended.
+    function withdraw(uint256 tokenId) external nonReentrant returns (uint256 currencyOut) {
+        Claim storage c = claims[tokenId];
+        if (c.state != ClaimState.Active) revert AlreadyExited();
+
+        address cca = BidPod(payable(c.pod)).cca();
+        if (ICCA(cca).isGraduated()) revert AuctionGraduated();
+        if (block.number < ICCA(cca).endBlock()) revert SettlementTooEarly();
+
+        address holder = ownerOf(tokenId);
+        c.state = ClaimState.Refunded;
+        c.listed = false;
+
+        BidPod(payable(c.pod)).exit(0, 0);
+        (, currencyOut) = BidPod(payable(c.pod)).finalize(holder);
+        _burn(tokenId);
+
+        emit ClaimRefunded(tokenId, holder, currencyOut);
+    }
+
+    // ------------------------------------------------------------------ views
+
+    function podOf(uint256 tokenId) external view returns (address) {
+        return claims[tokenId].pod;
+    }
+
+    // ------------------------------------------------------------------ internals
+
+    function _clone(address implementation) internal returns (address instance) {
+        // EIP-1167 minimal proxy: 0x363d3d373d3d3d363d73<impl>5af43d82803e903d91602b57fd5bf3
+        assembly {
+            let ptr := mload(0x40)
+            mstore(ptr, 0x3d602d80600a3d3981f3363d3d373d3d3d363d73000000000000000000000000)
+            mstore(add(ptr, 0x14), shl(0x60, implementation))
+            mstore(add(ptr, 0x28), 0x5af43d82803e903d91602b57fd5bf30000000000000000000000000000000000)
+            instance := create(0, ptr, 0x37)
+        }
+    }
+
+    // NOTE: no _beforeTokenTransfer hook. Reentrancy is handled by `nonReentrant` on every
+    // state-changing entrypoint; blocking transfers from inside the hook would also block the
+    // registry's own atomic transfer in `buyBidClaim`.
+}
