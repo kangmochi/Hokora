@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" fill="none">
+  <defs>
+    <radialGradient id="shrineGlow" cx="50%" cy="56%" r="44%">
+      <stop offset="0%" stop-color="#F03852" stop-opacity="0.34"/>
+      <stop offset="60%" stop-color="#E6324B" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#E6324B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="redGrad" x1="140" y1="112" x2="372" y2="390" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF4760"/>
+      <stop offset="100%" stop-color="#DC2642"/>
+    </linearGradient>
+    <filter id="gemGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="7" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Shrine Mark (scaled & centered left) -->
+  <g transform="translate(80, -22) scale(0.76)">
+    <circle cx="256" cy="292" r="196" fill="url(#shrineGlow)"/>
+    <path d="M148 110 Q256 138 364 110 L356 125 Q256 151 156 125 Z" fill="url(#redGrad)"/>
+    <path d="M162 134 Q256 156 350 134 C358 174 378 202 408 212 Q256 230 104 212 C134 202 154 174 162 134 Z" fill="#F2F4F8"/>
+    <path d="M256 154 L318 220 L194 220 Z" fill="#0B0D12"/>
+    <path d="M256 162 L308 216 L288 216 L256 182 L224 216 L204 216 Z" fill="url(#redGrad)"/>
+    <path d="M98 215 Q256 238 414 215 L402 228 Q256 248 110 228 Z" fill="#F2F4F8"/>
+    <rect x="148" y="244" width="216" height="16" rx="2" fill="url(#redGrad)"/>
+    <rect x="166" y="268" width="24" height="98" rx="2" fill="url(#redGrad)"/>
+    <rect x="322" y="268" width="24" height="98" rx="2" fill="url(#redGrad)"/>
+    <rect x="198" y="268" width="16" height="98" rx="2" fill="#F2F4F8"/>
+    <rect x="298" y="268" width="16" height="98" rx="2" fill="#F2F4F8"/>
+    <g filter="url(#gemGlow)">
+      <polygon points="256,274 228,318 256,330" fill="#FF7588"/>
+      <polygon points="256,274 284,318 256,330" fill="#F03852"/>
+      <polygon points="256,360 228,324 256,336" fill="#E6324B"/>
+      <polygon points="256,360 284,324 256,336" fill="#B81D36"/>
+    </g>
+    <rect x="148" y="374" width="216" height="11" rx="2" fill="url(#redGrad)"/>
+    <rect x="136" y="392" width="58" height="24" rx="2" fill="#F2F4F8"/>
+    <rect x="318" y="392" width="58" height="24" rx="2" fill="#F2F4F8"/>
+    <rect x="202" y="392" width="108" height="9" rx="1.5" fill="#F2F4F8"/>
+    <rect x="198" y="406" width="116" height="10" rx="1.5" fill="#F2F4F8"/>
+  </g>
+
+  <!-- Vector Wordmark: HOKORA -->
+  <g transform="translate(40, 0)">
+    <!-- H -->
+    <path d="M396 132 H411 V172 H453 V132 H468 V228 H453 V186 H411 V228 H396 Z" fill="#F2F4F8"/>
+    <!-- O -->
+    <circle cx="540" cy="180" r="42" stroke="#F2F4F8" stroke-width="14"/>
+    <!-- K -->
+    <path d="M614 132 H629 V175 L671 132 H690 L646 177 L693 228 H673 L635 186 L629 192 V228 H614 Z" fill="#F2F4F8"/>
+    <!-- O -->
+    <circle cx="758" cy="180" r="42" stroke="#F2F4F8" stroke-width="14"/>
+    <!-- R -->
+    <path d="M832 132 H874 C894 132 906 144 906 161 C906 175 897 185 883 188 L909 228 H891 L867 190 H847 V228 H832 Z M847 146 V176 H873 C884 176 890 170 890 161 C890 152 884 146 873 146 Z" fill="#F2F4F8" fill-rule="evenodd"/>
+    <!-- A -->
+    <path d="M962 132 H978 L1018 228 H1001 L991 203 H949 L939 228 H922 Z M970 150 L954 189 H986 Z" fill="#F2F4F8" fill-rule="evenodd"/>
+  </g>
+</svg>

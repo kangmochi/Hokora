@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <rect width="64" height="64" rx="14" fill="#0B0D12"/>
+  <!-- Top Ridge -->
+  <path d="M17 12 Q32 16 47 12 L45 15 Q32 19 19 15 Z" fill="#F03852"/>
+  <!-- Roof -->
+  <path d="M19 17 Q32 20 45 17 C46 22 49 26 54 27 Q32 30 10 27 C15 26 18 22 19 17 Z" fill="#F2F4F8"/>
+  <!-- Gable -->
+  <path d="M32 19 L40 28 L24 28 Z" fill="#0B0D12"/>
+  <path d="M32 21 L38 28 L35 28 L32 24.5 L29 28 L26 28 Z" fill="#F03852"/>
+  <!-- Crossbeam -->
+  <rect x="17" y="30" width="30" height="3" rx="0.8" fill="#F03852"/>
+  <!-- Pillars -->
+  <rect x="19" y="35" width="4" height="14" rx="0.6" fill="#F03852"/>
+  <rect x="41" y="35" width="4" height="14" rx="0.6" fill="#F03852"/>
+  <rect x="24.5" y="35" width="2.5" height="14" rx="0.5" fill="#F2F4F8"/>
+  <rect x="37" y="35" width="2.5" height="14" rx="0.5" fill="#F2F4F8"/>
+  <!-- Center Diamond -->
+  <polygon points="32,36 28.5,42 32,48 35.5,42" fill="#FF4760"/>
+  <!-- Base -->
+  <rect x="15" y="51" width="34" height="3.5" rx="1" fill="#F2F4F8"/>
+</svg>

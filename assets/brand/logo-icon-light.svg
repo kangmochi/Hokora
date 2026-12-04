@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <linearGradient id="redGrad" x1="140" y1="112" x2="372" y2="390" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F03852"/>
+      <stop offset="100%" stop-color="#C81E38"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Top Curved Ridge (Vermilion) -->
+  <path d="M148 110 Q256 138 364 110 L356 125 Q256 151 156 125 Z" fill="url(#redGrad)"/>
+
+  <!-- Main Curved Irimoya Roof (Obsidian Slate) -->
+  <path d="M162 134 Q256 156 350 134 C358 174 378 202 408 212 Q256 230 104 212 C134 202 154 174 162 134 Z" fill="#11141D"/>
+
+  <!-- Center Gable -->
+  <path d="M256 154 L318 220 L194 220 Z" fill="#FFFFFF"/>
+  <path d="M256 162 L308 216 L288 216 L256 182 L224 216 L204 216 Z" fill="url(#redGrad)"/>
+
+  <!-- Lower Curved Eave Rim (Obsidian Slate) -->
+  <path d="M98 215 Q256 238 414 215 L402 228 Q256 248 110 228 Z" fill="#11141D"/>
+
+  <!-- Upper Crossbeam (Vermilion) -->
+  <rect x="148" y="244" width="216" height="16" rx="2" fill="url(#redGrad)"/>
+
+  <!-- Outer Pillars (Vermilion) -->
+  <rect x="166" y="268" width="24" height="98" rx="2" fill="url(#redGrad)"/>
+  <rect x="322" y="268" width="24" height="98" rx="2" fill="url(#redGrad)"/>
+
+  <!-- Inner Pillars (Obsidian Slate) -->
+  <rect x="198" y="268" width="16" height="98" rx="2" fill="#11141D"/>
+  <rect x="298" y="268" width="16" height="98" rx="2" fill="#11141D"/>
+
+  <!-- Center Faceted Claim Crystal -->
+  <polygon points="256,274 228,318 256,330" fill="#FF6B81"/>
+  <polygon points="256,274 284,318 256,330" fill="#E6324B"/>
+  <polygon points="256,360 228,324 256,336" fill="#D92642"/>
+  <polygon points="256,360 284,324 256,336" fill="#A61830"/>
+
+  <!-- Lower Base Accent Bar (Vermilion) -->
+  <rect x="148" y="374" width="216" height="11" rx="2" fill="url(#redGrad)"/>
+
+  <!-- Stepped Stone Pedestal (Obsidian Slate) -->
+  <rect x="136" y="392" width="58" height="24" rx="2" fill="#11141D"/>
+  <rect x="318" y="392" width="58" height="24" rx="2" fill="#11141D"/>
+  <rect x="202" y="392" width="108" height="9" rx="1.5" fill="#11141D"/>
+  <rect x="198" y="406" width="116" height="10" rx="1.5" fill="#11141D"/>
+</svg>
