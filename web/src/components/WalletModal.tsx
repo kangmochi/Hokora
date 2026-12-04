@@ -28,6 +28,9 @@ export function WalletModal({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="wallet-modal-title"
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       style={{ background: 'rgba(5, 6, 10, 0.68)', backdropFilter: 'blur(8px)' }}
       onClick={onClose}
@@ -41,18 +44,30 @@ export function WalletModal({
           style={{ borderColor: 'var(--line)' }}
         >
           <div>
-            <div className="text-base font-semibold font-display">Connect Wallet</div>
+            <div id="wallet-modal-title" className="text-base font-semibold font-display">
+              Connect Wallet
+            </div>
             <div className="text-xs mono mt-0.5" style={{ color: 'var(--muted)' }}>
               Ethereum Sepolia Testnet (Chain ID 11155111)
             </div>
           </div>
           <button
             onClick={onClose}
-            className="text-xs mono px-2.5 py-1 rounded-lg cursor-pointer"
+            aria-label="Close wallet modal"
+            className="min-w-[44px] min-h-[44px] text-xs mono px-2.5 py-1 rounded-xl cursor-pointer flex items-center justify-center"
             style={{ background: 'var(--bg-elev)', color: 'var(--muted)' }}
           >
             ESC
           </button>
+        </div>
+
+        {/* Safe demo reassurance (Audit P2 #10) */}
+        <div
+          className="p-3 rounded-xl text-xs leading-relaxed"
+          style={{ background: 'var(--emerald-soft)', color: 'var(--emerald)' }}
+        >
+          <strong>Demo mode is safe &amp; gas-free:</strong> Interactive Demo never requests
+          signatures. Connect a wallet only for real Ethereum Sepolia on-chain actions.
         </div>
 
         {error && (
@@ -73,7 +88,7 @@ export function WalletModal({
                 key={w.id}
                 disabled={Boolean(connecting)}
                 onClick={() => onSelectWallet(w.id, found)}
-                className="p-3 rounded-2xl flex items-center gap-3 cursor-pointer transition-all hover:opacity-90 text-left disabled:opacity-50"
+                className="min-h-[52px] p-3 rounded-2xl flex items-center gap-3 cursor-pointer transition-all hover:opacity-90 text-left disabled:opacity-50"
                 style={{
                   background: 'var(--bg-elev)',
                   border: found ? '1px solid var(--emerald)' : '1px solid var(--line)',

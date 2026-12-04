@@ -26,11 +26,14 @@ export function App() {
   const [theme, setTheme] = useState<'night' | 'day'>('night');
   const [snapshot, setSnapshot] = useState<LiveProtocolSnapshot | null>(null);
   const [loadingSnapshot, setLoadingSnapshot] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
-  // Wallet state (EIP-6963 + injected fallback)
+  // Wallet state (EIP-6963 + injected fallback + Sepolia network guard)
   const [discovered, setDiscovered] = useState<DiscoveredProvider[]>([]);
+  const [activeProvider, setActiveProvider] = useState<EIP1193Provider | null>(null);
   const [walletOpen, setWalletOpen] = useState(false);
   const [walletAddress, setWalletAddress] = useState<Address | null>(null);
+  const [walletChainId, setWalletChainId] = useState<number | null>(null);
   const [walletName, setWalletName] = useState<string>('');
   const [walletClient, setWalletClient] = useState<WalletClient | null>(null);
   const [walletError, setWalletError] = useState<string | null>(null);
@@ -64,6 +67,9 @@ export function App() {
       setLoadingSnapshot(true);
       const data = await fetchProtocolSnapshot();
       setSnapshot(data);
+      setLastSyncedAt(
+        new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      );
     } catch {
       // Keep graceful UI fallback if RPC is temporarily unreachable
     } finally {
@@ -88,7 +94,9 @@ export function App() {
         return;
       }
       const res = await connectEvmProvider(provider);
+      setActiveProvider(provider);
       setWalletAddress(res.address);
+      setWalletChainId(res.chainId);
       setWalletClient(res.walletClient);
       setWalletName(discoveredProvider?.info.name ?? walletId);
       setWalletOpen(false);
@@ -99,12 +107,28 @@ export function App() {
     }
   };
 
+  const handleSwitchToSepolia = async () => {
+    if (!activeProvider) return;
+    try {
+      await activeProvider.request({
+        method: 'wallet_switchEthereumChain',
+        params: [{ chainId: '0xaa36a7' }],
+      });
+      const chainHex = (await activeProvider.request({ method: 'eth_chainId' })) as string;
+      setWalletChainId(Number.parseInt(chainHex, 16));
+    } catch {
+      // ignore if user cancels
+    }
+  };
+
   const handlePrimaryCta = () => {
     if (route === 'landing') {
       navigate('app');
     } else if (walletAddress) {
       setWalletAddress(null);
+      setWalletChainId(null);
       setWalletClient(null);
+      setActiveProvider(null);
       setWalletName('');
     } else {
       setWalletError(null);
@@ -114,57 +138,69 @@ export function App() {
 
   return (
     <div className="hk" data-theme={theme}>
-      <div className="grain" />
+      <div className="grain" aria-hidden="true" />
 
-      {/* FLOATING MINIMAL NAVBAR */}
-      <header className="sticky top-0 z-40 px-4 sm:px-8 pt-4">
-        <div className="max-w-6xl mx-auto h-14 px-4 sm:px-5 rounded-full glass-panel flex items-center justify-between gap-3">
-          <button onClick={() => navigate('landing')} className="flex items-center gap-2.5 cursor-pointer">
-            <HokoraMark size={26} />
-            <span className="font-display text-sm sm:text-base font-semibold tracking-[0.22em]">
+      {/* RESPONSIVE FLOATING NAVBAR (390px-safe, zero clipped controls — Audit P1 #4 & #5) */}
+      <header className="sticky top-0 z-40 px-3 sm:px-8 pt-3 sm:pt-4">
+        <div className="max-w-6xl mx-auto min-h-[56px] px-3 sm:px-5 rounded-full glass-panel flex items-center justify-between gap-2">
+          <button
+            onClick={() => navigate('landing')}
+            className="min-h-[44px] px-1 flex items-center gap-2 cursor-pointer shrink-0"
+            aria-label="Hokora Home"
+          >
+            <HokoraMark size={24} />
+            <span className="font-display text-sm sm:text-base font-semibold tracking-[0.18em]">
               HOKORA
             </span>
           </button>
 
           <nav
-            className="flex items-center gap-1 text-xs font-medium p-1 rounded-full"
+            aria-label="Primary navigation"
+            className="flex items-center gap-1 text-xs font-medium p-1 rounded-full shrink-0"
             style={{ background: 'var(--bg-elev)' }}
           >
             <button
+              aria-current={route === 'landing' ? 'page' : undefined}
               onClick={() => navigate('landing')}
-              className="px-3.5 py-1.5 rounded-full cursor-pointer transition-all"
+              className="min-h-[36px] px-3 sm:px-3.5 py-1.5 rounded-full cursor-pointer transition-all"
               style={{
                 background: route === 'landing' ? 'var(--pill-bg)' : 'transparent',
                 color: route === 'landing' ? 'var(--pill-ink)' : 'var(--muted)',
               }}
             >
-              Landing
+              <span className="sm:hidden">Home</span>
+              <span className="hidden sm:inline">Landing</span>
             </button>
             <button
+              aria-current={route === 'app' ? 'page' : undefined}
               onClick={() => navigate('app')}
-              className="px-3.5 py-1.5 rounded-full cursor-pointer transition-all"
+              className="min-h-[36px] px-3 sm:px-3.5 py-1.5 rounded-full cursor-pointer transition-all"
               style={{
                 background: route === 'app' ? 'var(--pill-bg)' : 'transparent',
                 color: route === 'app' ? 'var(--pill-ink)' : 'var(--muted)',
               }}
             >
-              App Dashboard
+              <span className="sm:hidden">App</span>
+              <span className="hidden sm:inline">App Dashboard</span>
             </button>
           </nav>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => setTheme((t) => (t === 'night' ? 'day' : 'night'))}
-              className="orb-toggle"
-              aria-label="Toggle Day and Night Theme"
+              className="orb-toggle shrink-0"
+              aria-label={`Switch to ${theme === 'night' ? 'Day' : 'Night'} theme`}
               title="Switch Day (Warm Washi) / Night (Obsidian)"
             >
               <span className="orb-thumb">{theme === 'night' ? '☾' : '☀'}</span>
             </button>
 
+            {/* Hide Launch App CTA on mobile landing (<640px) so 390px header never clips; always show Connect Wallet on /app */}
             <button
               onClick={handlePrimaryCta}
-              className="px-4 py-2 rounded-full text-xs font-semibold tracking-wide cursor-pointer transition-all flex items-center gap-2"
+              className={`${
+                route === 'landing' ? 'hidden sm:flex' : 'flex'
+              } min-h-[40px] px-3.5 sm:px-4 py-2 rounded-full text-xs font-semibold tracking-wide cursor-pointer transition-all items-center gap-2`}
               style={{ background: 'var(--pill-bg)', color: 'var(--pill-ink)' }}
             >
               {route === 'app' && walletAddress && (
@@ -175,7 +211,7 @@ export function App() {
                   ? 'Launch App →'
                   : walletAddress
                   ? `${walletName ? `${walletName} · ` : ''}${shortAddr(walletAddress)}`
-                  : 'Connect Wallet'}
+                  : 'Connect'}
               </span>
             </button>
           </div>
@@ -188,10 +224,13 @@ export function App() {
         <AppDashboard
           snapshot={snapshot}
           loadingSnapshot={loadingSnapshot}
+          lastSyncedAt={lastSyncedAt}
           walletAddress={walletAddress}
+          walletChainId={walletChainId}
           walletClient={walletClient}
           onRefresh={refreshChain}
           onRequireWallet={() => setWalletOpen(true)}
+          onSwitchToSepolia={handleSwitchToSepolia}
         />
       )}
 
