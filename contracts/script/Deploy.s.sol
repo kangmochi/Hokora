@@ -17,9 +17,10 @@ contract Deploy is Script {
     address constant CCA_FACTORY = 0x000000001F26a0044BaA66024e7b6599c61963F8;
 
     // auction shape
-    uint64 constant AUCTION_BLOCKS = 40; // ~8 minutes at 12s/block (250k mps * 40 = 1e7)
+    uint64 constant AUCTION_BLOCKS = 40; // ~8 min at 12s/block (250k mps * 40 = 1e7)
     uint64 constant CLAIM_OFFSET = 5; // ~1 minute after end
     uint96 constant TOKEN_SUPPLY = 1_000_000e18;
+
     uint256 constant FLOOR_PRICE = 1e12; // Q96; tiny so a few wei of ETH moves the price
     uint256 constant TICK_SPACING = 1e10;
 
@@ -45,7 +46,7 @@ contract Deploy is Script {
         console.log("Demo token      ", token);
 
         // 3. CCA auction through the canonical factory
-        uint64 start = uint64(block.number + 1);
+        uint64 start = uint64(block.number + 8); // Sepolia broadcast latency: never start in the past
         uint64 half = AUCTION_BLOCKS / 2;
         AuctionParameters memory p = AuctionParameters({
             currency: address(0), // native ETH
@@ -63,10 +64,19 @@ contract Deploy is Script {
         });
 
         t.approve(CCA_FACTORY, TOKEN_SUPPLY);
-        address distributor =
-            address(ContinuousClearingAuctionFactory(CCA_FACTORY).create(token, TOKEN_SUPPLY, abi.encode(p), bytes32("hokora-demo")));
+        // salt is dynamic so repeated runs never collide on CREATE2
+        bytes32 salt = bytes32(block.timestamp);
+        address distributor = address(
+            ContinuousClearingAuctionFactory(CCA_FACTORY).create(token, TOKEN_SUPPLY, abi.encode(p), salt)
+        );
         auction = distributor;
         console.log("CCA auction     ", auction);
+
+        // `create()` does not pull the tokens: the auction must be funded and told about it,
+        // otherwise every submitBid reverts TokensNotReceived.
+        t.transfer(auction, TOKEN_SUPPLY);
+        ContinuousClearingAuction(auction).onTokensReceived();
+        console.log("tokens delivered", TOKEN_SUPPLY);
 
         vm.stopBroadcast();
     }

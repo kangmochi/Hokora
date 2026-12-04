@@ -47,6 +47,16 @@ const end = await publicClient.readContract({ address: auction, abi: CCA_ABI, fu
 const claimBlock = await publicClient.readContract({ address: auction, abi: CCA_ABI, functionName: 'claimBlock' });
 log('e2e', 'auction window', { start: start.toString(), end: end.toString(), claimBlock: claimBlock.toString() });
 
+// ---------------------------------------------------------------- wait for the auction to open
+// Sepolia broadcasts land a few blocks later, so bidding before startBlock reverts.
+let block = await publicClient.getBlockNumber();
+while (block < start) {
+  const ms = Number(start - block) * 12_000;
+  log('e2e', 'waiting for startBlock', { current: block.toString(), start: start.toString(), sleepMs: Math.min(ms, 60_000) });
+  await sleep(Math.min(Math.max(ms, 3_000), 60_000));
+  block = await publicClient.getBlockNumber();
+}
+
 // ---------------------------------------------------------------- 3 bids (2 via claims, 1 rival)
 // Bid A: claim, low price -> will be outbid
 await send('bidA_createClaim', () =>
@@ -79,8 +89,38 @@ const bidA = await publicClient.readContract({ address: await publicClient.readC
 const bidB = await publicClient.readContract({ address: await publicClient.readContract({ address: registry, abi: REGISTRY_ABI, functionName: 'podOf', args: [2n] }) as Address, abi: POD_ABI, functionName: 'bidId' });
 log('e2e', 'bids', { A: bidA.toString(), B: bidB.toString() });
 
+// ---------------------------------------------------------------- trade WHILE the auction runs
+// This is the product thesis: a claim on a still-locked CCA bid changes hands before settlement.
+block = await publicClient.getBlockNumber();
+if (block >= end) {
+  log('e2e', 'WARNING auction already ended — mid-auction trading cannot be demonstrated');
+} else {
+  log('e2e', 'mid-auction trading window', { current: block.toString(), end: end.toString() });
+}
+
+const askA = 400_000_000_000_000n;
+const askB = 800_000_000_000_000n;
+await send('listA_midAuction', () => client.writeContract({ address: registry, abi: REGISTRY_ABI, functionName: 'list', args: [1n, askA] }));
+await send('listB_midAuction', () => client.writeContract({ address: registry, abi: REGISTRY_ABI, functionName: 'list', args: [2n, askB] }));
+
+const buyerPk = process.env.BUYER_PRIVATE_KEY;
+if (!buyerPk) {
+  log('e2e', 'BUYER_PRIVATE_KEY missing — skipping the purchase step');
+} else {
+  const buyer = wallet('BUYER_PRIVATE_KEY');
+  await send('buyClaimA_midAuction', () =>
+    buyer.client.writeContract({
+      address: registry, abi: REGISTRY_ABI, functionName: 'buyBidClaim', args: [1n, askA], value: askA,
+    }));
+  const newOwner = await publicClient.readContract({ address: registry, abi: REGISTRY_ABI, functionName: 'ownerOf', args: [1n] });
+  log('e2e', 'claim 1 traded mid-auction', { newOwner, seller: account.address, sameWallet: newOwner === account.address });
+}
+
+// prove the auction had NOT ended when the trade happened
+const tradeBlock = await publicClient.getBlockNumber();
+log('e2e', 'trade block vs endBlock', { tradeBlock: tradeBlock.toString(), end: end.toString(), midAuction: tradeBlock < end });
+
 // ---------------------------------------------------------------- wait for the auction to end
-let block = await publicClient.getBlockNumber();
 while (block <= end) {
   const remaining = Number(end - block) * 12_000;
   log('e2e', 'waiting for endBlock', { current: block.toString(), end: end.toString(), sleepMs: Math.min(remaining, 60_000) });
@@ -96,25 +136,6 @@ await send('checkpoint_end', () =>
 const aOut = await isOutbid(auction, bidA);
 const bOut = await isOutbid(auction, bidB);
 log('e2e', 'outbid signal', { A: aOut.outbid, B: bOut.outbid, clearingPrice: aOut.clearingPrice.toString() });
-
-// ---------------------------------------------------------------- 2 listings
-const askA = 400_000_000_000_000n;
-const askB = 800_000_000_000_000n;
-await send('listA', () => client.writeContract({ address: registry, abi: REGISTRY_ABI, functionName: 'list', args: [1n, askA] }));
-await send('listB', () => client.writeContract({ address: registry, abi: REGISTRY_ABI, functionName: 'list', args: [2n, askB] }));
-
-// ---------------------------------------------------------------- 1 purchase (buyer wallet)
-const buyerPk = process.env.BUYER_PRIVATE_KEY;
-if (!buyerPk) {
-  log('e2e', 'BUYER_PRIVATE_KEY missing — skipping the purchase step (set it to run the full fixture)');
-} else {
-  const buyer = wallet('BUYER_PRIVATE_KEY');
-  await send('buyClaimA', () =>
-    buyer.client.writeContract({
-      address: registry, abi: REGISTRY_ABI, functionName: 'buyBidClaim', args: [1n, askA], value: askA,
-    }));
-  log('e2e', 'buyer now owns claim 1', { owner: await publicClient.readContract({ address: registry, abi: REGISTRY_ABI, functionName: 'ownerOf', args: [1n] }) });
-}
 
 // ---------------------------------------------------------------- exit + finalize both claims
 for (const [label, tokenId, bidId] of [['A', 1n, bidA], ['B', 2n, bidB]] as const) {
