@@ -1,0 +1,44 @@
+{
+  "at": "2026-12-04T01:43:01.217Z",
+  "account": "0x45Db36555fD68fa4E4caF38559Ea804931C020a8",
+  "target": "0xf1a38678e30ffb4990ee31b522ab145711390e0c",
+  "timeLockPeriodSec": "86400",
+  "installInstant": true,
+  "results": [
+    {
+      "name": "anvil sepolia fork",
+      "pass": true,
+      "note": "chainId=11155111"
+    },
+    {
+      "name": "account deployed",
+      "pass": true,
+      "note": ""
+    },
+    {
+      "name": "target deployed",
+      "pass": true,
+      "note": "0xf1a38678e30ffb4990ee31b522ab145711390e0c"
+    },
+    {
+      "name": "allowed-selector call blocked before policy",
+      "pass": true,
+      "note": "Execution reverted with reason: custom error 0x474d3baf: 60e4742d00000000000000000000000000000000000000000000000000000000."
+    },
+    {
+      "name": "policy installed (meta-tx, broadcaster submitted)",
+      "pass": true,
+      "note": ""
+    },
+    {
+      "name": "allowed execution passes guard validation",
+      "pass": false,
+      "note": "Execution reverted with reason: custom error 0x474d3baf: 60e4742d00000000000000000000000000000000000000000000000000000000."
+    },
+    {
+      "name": "non-whitelisted selector still rejected",
+      "pass": true,
+      "note": "Execution reverted with reason: custom error 0x474d3baf: 00fd1f7d00000000000000000000000000000000000000000000000000000000."
+    }
+  ]
+}
