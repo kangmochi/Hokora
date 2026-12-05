@@ -252,8 +252,8 @@ contract CCABidRegistry is ERC721Minimal {
         c.askPrice = 0;
         c.seller = address(0);
 
-        BidPod(payable(c.pod)).exit(0, 0);
         _burn(tokenId);
+        BidPod(payable(c.pod)).exit(0, 0);
         (, currencyOut) = BidPod(payable(c.pod)).finalize(holder);
 
         emit ClaimRefunded(tokenId, holder, currencyOut);
@@ -280,6 +280,7 @@ contract CCABidRegistry is ERC721Minimal {
 
     function _beforeTokenTransfer(address from, address to, uint256 tokenId) internal override {
         Claim storage c = claims[tokenId];
+        if (c.listed) emit ClaimListingCancelled(tokenId);
         c.listed = false;
         c.askPrice = 0;
         c.seller = address(0);

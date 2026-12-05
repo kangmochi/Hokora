@@ -2,6 +2,7 @@
 pragma solidity 0.8.26;
 
 import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
 import {DeployPermit2} from "permit2/test/utils/DeployPermit2.sol";
 import {CCABidVaultFactory} from "../src/CCABidVaultFactory.sol";
@@ -142,6 +143,36 @@ contract AuditPoCTest is Test {
         assertEq(nrt.balanceOf(pod), 0, "pod emptied");
     }
 
+    /// @notice Marketplace purchases must also accept no-return ERC20 currency.
+    function test_C1_noReturnERC20Currency_buyBidClaim_succeeds() public {
+        new DeployPermit2().deployPermit2();
+        NoReturnToken nrt = new NoReturnToken();
+        MockCCA ercAuction = _newAuction(address(token), address(nrt));
+        CCABidVaultFactory ercFactory = new CCABidVaultFactory(address(nrt));
+        CCABidRegistry r = CCABidRegistry(payable(ercFactory.REGISTRY()));
+        ercFactory.setAuctionAllowed(address(ercAuction), true);
+
+        uint128 amount = 10 ether;
+        nrt.mint(seller, amount);
+        vm.prank(seller);
+        nrt.approve(address(r), amount);
+        vm.prank(seller);
+        (uint256 tokenId,,) = r.createPodAndBid(address(ercAuction), P2, amount, "");
+
+        vm.prank(seller);
+        r.list(tokenId, 1 ether);
+        nrt.mint(buyer, 1 ether);
+        vm.prank(buyer);
+        nrt.approve(address(r), 1 ether);
+        vm.prank(buyer);
+        r.buyBidClaim(tokenId, 1 ether);
+
+        assertEq(r.ownerOf(tokenId), buyer);
+        assertEq(nrt.balanceOf(seller), 1 ether, "seller received no-return currency");
+        assertEq(nrt.balanceOf(buyer), 0);
+        assertEq(nrt.balanceOf(address(ercAuction)), amount, "bid remains escrowed in the CCA");
+    }
+
     // ================================================================ C2 — arbitrary CCA
 
     function test_C2_unapprovedCCA_revertsBeforeClone() public {
@@ -173,6 +204,48 @@ contract AuditPoCTest is Test {
         assertFalse(registry.allowedAuction(address(fake)));
     }
 
+    function test_C2_directRegistryAllowlistCall_reverts() public {
+        assertEq(factory.OWNER(), address(this), "test contract owns the Hokora factory");
+        vm.expectRevert(CCABidRegistry.OnlyOwner.selector);
+        registry.setAuctionAllowed(address(auction), false);
+
+        vm.prank(outsider);
+        vm.expectRevert(CCABidRegistry.OnlyOwner.selector);
+        registry.setAuctionAllowed(address(auction), false);
+    }
+
+    function test_C2_zeroAuction_reverts() public {
+        vm.expectRevert(CCABidRegistry.InvalidAuction.selector);
+        factory.setAuctionAllowed(address(0), true);
+    }
+
+    function test_C2_revokedAuction_blocksNewBidsButAllowsWithdraw() public {
+        (uint256 tokenId,,) = _createClaim(seller, 1 ether);
+        factory.setAuctionAllowed(address(auction), false);
+
+        vm.deal(seller, 1 ether);
+        vm.prank(seller);
+        vm.expectRevert(CCABidRegistry.AuctionNotAllowed.selector);
+        registry.createPodAndBid{value: 1 ether}(address(auction), P2, 1 ether, "");
+
+        _end();
+        assertEq(registry.withdraw(tokenId), 1 ether, "existing claim still refunds");
+    }
+
+    function test_C2_revokedAuction_allowsExitAndFinalize() public {
+        (uint256 tokenId,, uint256 bidId) = _createClaim(seller, 10 ether);
+        auction.setGraduated(true, P2);
+        auction.setOutcome(bidId, 500e18, 6 ether);
+        factory.setAuctionAllowed(address(auction), false);
+
+        _end();
+        registry.exit(tokenId, 0, 0);
+        _openClaims();
+        (uint256 tokensOut, uint256 currencyOut) = registry.finalize(tokenId);
+        assertEq(tokensOut, 500e18);
+        assertEq(currencyOut, 4 ether);
+    }
+
     // ================================================================ C3 — settle-then-sell reentrancy
 
     function test_C3_settleThenSell_viaReentrantTransfer_finalize() public {
@@ -202,8 +275,10 @@ contract AuditPoCTest is Test {
         assertEq(token.balanceOf(address(holder)), 500e18, "holder got the tokens");
         assertEq(address(holder).balance, 4 ether, "holder got only the refund");
         assertEq(victim.balance, 0, "victim did not pay");
+        assertEq(book.offerAmt(tokenId), 4 ether, "offer remains recorded");
+        assertEq(address(book).balance, 4 ether, "book still holds the victim offer");
         assertEq(token.balanceOf(victim), 0, "victim got no tokens");
-        assertEq(registry.balanceOf(victim), 0, "claim burned from the victim");
+        assertEq(registry.balanceOf(victim), 0, "claim burned");
         vm.expectRevert(bytes4(keccak256("TokenDoesNotExist()")));
         registry.ownerOf(tokenId);
     }
@@ -224,7 +299,9 @@ contract AuditPoCTest is Test {
         assertFalse(holder.sold(), "NFT cannot be sold inside the ETH callback");
         assertEq(address(holder).balance, 5 ether, "holder got only the refund");
         assertEq(victim.balance, 0, "victim did not pay");
-        assertEq(registry.balanceOf(victim), 0, "claim burned from the victim");
+        assertEq(book.offerAmt(tokenId), 4 ether, "offer remains recorded");
+        assertEq(address(book).balance, 4 ether, "book still holds the victim offer");
+        assertEq(registry.balanceOf(victim), 0, "claim burned");
     }
 
     // ================================================================ C4 — safeTransferFrom receiver check
@@ -274,6 +351,35 @@ contract AuditPoCTest is Test {
         assertEq(registry.ownerOf(tokenId), seller);
     }
 
+    function test_C4_safeTransfer_toEOA_succeeds() public {
+        (uint256 tokenId,,) = _createClaim(seller, 1 ether);
+        address eoa = makeAddr("eoa");
+
+        vm.prank(seller);
+        registry.safeTransferFrom(seller, eoa, tokenId);
+        assertEq(registry.ownerOf(tokenId), eoa);
+    }
+
+    function test_C4_safeTransfer_toContractWithoutFallback_reverts() public {
+        (uint256 tokenId,,) = _createClaim(seller, 1 ether);
+        NoFallbackReceiver sink = new NoFallbackReceiver();
+
+        vm.prank(seller);
+        vm.expectRevert(ERC721Minimal.InvalidReceiver.selector);
+        registry.safeTransferFrom(seller, address(sink), tokenId);
+        assertEq(registry.ownerOf(tokenId), seller);
+    }
+
+    function test_C4_safeTransfer_toRevertingReceiver_reverts() public {
+        (uint256 tokenId,,) = _createClaim(seller, 1 ether);
+        RevertingReceiver r = new RevertingReceiver();
+
+        vm.prank(seller);
+        vm.expectRevert(ERC721Minimal.InvalidReceiver.selector);
+        registry.safeTransferFrom(seller, address(r), tokenId, hex"01");
+        assertEq(registry.ownerOf(tokenId), seller);
+    }
+
     // ================================================================ C5 — stale listing revival
 
     function test_C5_listingClearedAfterRoundTrip() public {
@@ -305,6 +411,63 @@ contract AuditPoCTest is Test {
         registry.buyBidClaim{value: 3 ether}(tokenId, 3 ether);
         assertEq(registry.ownerOf(tokenId), buyer, "fresh listing still buys");
         assertEq(seller.balance - before, 3 ether);
+    }
+
+    function test_C5_roundTripWithoutInterimListing_doesNotRevive() public {
+        (uint256 tokenId,,) = _createClaim(seller, 20 ether);
+        vm.prank(seller);
+        registry.list(tokenId, 3 ether);
+
+        vm.prank(seller);
+        registry.transferFrom(seller, alt, tokenId);
+        vm.prank(alt);
+        registry.transferFrom(alt, seller, tokenId);
+
+        (bool listed,,) = _listing(tokenId);
+        assertFalse(listed, "old listing stays dead after a round-trip");
+        vm.deal(buyer, 3 ether);
+        vm.prank(buyer);
+        vm.expectRevert(CCABidRegistry.ClaimNotListed.selector);
+        registry.buyBidClaim{value: 3 ether}(tokenId, 3 ether);
+    }
+
+    function test_C5_listingCancelledEvent_onlyOnExternalTransfer() public {
+        (uint256 tokenId,,) = _createClaim(seller, 20 ether);
+        vm.prank(seller);
+        registry.list(tokenId, 3 ether);
+
+        vm.expectEmit(true, false, false, true, address(registry));
+        emit CCABidRegistry.ClaimListingCancelled(tokenId);
+        vm.prank(seller);
+        registry.safeTransferFrom(seller, alt, tokenId);
+        (bool listed, uint256 askPrice, address listedSeller) = _listing(tokenId);
+        assertFalse(listed, "safeTransferFrom clears the listing");
+        assertEq(askPrice, 0);
+        assertEq(listedSeller, address(0));
+
+        (uint256 buyId,,) = _createClaim(seller, 1 ether);
+        vm.prank(seller);
+        registry.list(buyId, 1 ether);
+        vm.deal(buyer, 1 ether);
+        vm.recordLogs();
+        vm.prank(buyer);
+        registry.buyBidClaim{value: 1 ether}(buyId, 1 ether);
+        assertEq(_listingCancelledCount(vm.getRecordedLogs()), 0, "buyBidClaim must not emit a duplicate cancel");
+
+        (uint256 withdrawId,,) = _createClaim(seller, 1 ether);
+        vm.prank(seller);
+        registry.list(withdrawId, 1 ether);
+        _end();
+        vm.recordLogs();
+        registry.withdraw(withdrawId);
+        assertEq(_listingCancelledCount(vm.getRecordedLogs()), 0, "withdraw must not emit a duplicate cancel");
+    }
+
+    function _listingCancelledCount(Vm.Log[] memory logs) internal pure returns (uint256 count) {
+        bytes32 topic = keccak256("ClaimListingCancelled(uint256)");
+        for (uint256 i = 0; i < logs.length; i++) {
+            if (logs[i].topics[0] == topic) count++;
+        }
     }
 
     // ================================================================ C6 — permissionless exit/withdraw
@@ -369,6 +532,43 @@ contract AuditPoCTest is Test {
         assertEq(pod.balance, 0, "refund swept");
         assertEq(seller.balance, 4 ether);
         assertEq(uint256(_state(tokenId)), uint256(CCABidRegistry.ClaimState.Settled));
+    }
+
+    /// @notice Full graduated partial-fill settlement with no-return token and currency.
+    function test_X1_erc20Currency_partialFill_settlesTokenAndRefund() public {
+        new DeployPermit2().deployPermit2();
+        NoReturnToken outToken = new NoReturnToken();
+        NoReturnToken currency = new NoReturnToken();
+        auction = new MockCCA(
+            address(outToken), address(currency), uint64(block.number),
+            uint64(block.number) + DURATION, uint64(block.number) + DURATION + CLAIM_OFFSET
+        );
+        outToken.mint(address(auction), 1_000_000e18);
+        factory = new CCABidVaultFactory(address(currency));
+        registry = CCABidRegistry(payable(factory.REGISTRY()));
+        factory.setAuctionAllowed(address(auction), true);
+
+        uint128 amount = 10 ether;
+        currency.mint(seller, amount);
+        vm.prank(seller);
+        currency.approve(address(registry), amount);
+        vm.prank(seller);
+        (uint256 tokenId, address pod, uint256 bidId) =
+            registry.createPodAndBid(address(auction), P2, amount, "");
+
+        auction.setGraduated(true, P2);
+        auction.setOutcome(bidId, 500e18, 6 ether);
+        _end();
+        registry.exit(tokenId, 0, 0);
+        _openClaims();
+
+        (uint256 tokensOut, uint256 currencyOut) = registry.finalize(tokenId);
+        assertEq(tokensOut, 500e18);
+        assertEq(currencyOut, 4 ether);
+        assertEq(outToken.balanceOf(seller), 500e18, "no-return token paid out");
+        assertEq(currency.balanceOf(seller), 4 ether, "no-return currency refunded");
+        assertEq(outToken.balanceOf(pod), 0);
+        assertEq(currency.balanceOf(pod), 0);
     }
 }
 
@@ -677,5 +877,13 @@ contract SilentFallback {
 contract WrongReturnReceiver {
     function onERC721Received(address, address, uint256, bytes calldata) external pure returns (bytes4) {
         return 0xdeadbeef;
+    }
+}
+
+contract NoFallbackReceiver {}
+
+contract RevertingReceiver {
+    function onERC721Received(address, address, uint256, bytes calldata) external pure returns (bytes4) {
+        revert("no receive");
     }
 }
