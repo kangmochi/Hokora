@@ -203,7 +203,7 @@ export function App() {
               <button
                 aria-current={route === 'landing' ? 'page' : undefined}
                 onClick={() => navigate('landing')}
-                className="min-h-[44px] min-w-[44px] px-2.5 sm:px-3.5 py-2 rounded-full cursor-pointer transition-all"
+                className="min-h-[44px] min-w-[44px] px-2.5 sm:px-3.5 py-2 rounded-full cursor-pointer transition-colors"
                 style={{
                   background: route === 'landing' ? 'var(--pill-bg)' : 'transparent',
                   color: route === 'landing' ? 'var(--pill-ink)' : 'var(--muted)',
@@ -215,7 +215,7 @@ export function App() {
               <button
                 aria-current={route === 'app' ? 'page' : undefined}
                 onClick={() => navigate('app')}
-                className="min-h-[44px] min-w-[44px] px-2.5 sm:px-3.5 py-2 rounded-full cursor-pointer transition-all"
+                className="min-h-[44px] min-w-[44px] px-2.5 sm:px-3.5 py-2 rounded-full cursor-pointer transition-colors"
                 style={{
                   background: route === 'app' ? 'var(--pill-bg)' : 'transparent',
                   color: route === 'app' ? 'var(--pill-ink)' : 'var(--muted)',
@@ -257,7 +257,7 @@ export function App() {
 
             <button
               onClick={handlePrimaryCta}
-              className="min-h-[44px] w-full sm:w-auto px-3.5 sm:px-4 py-2 rounded-xl sm:rounded-full text-xs font-semibold tracking-wide cursor-pointer transition-all flex items-center justify-center gap-2 max-w-full"
+              className="min-h-[44px] w-full sm:w-auto px-3.5 sm:px-4 py-2 rounded-xl sm:rounded-full text-xs font-semibold tracking-wide cursor-pointer transition-colors flex items-center justify-center gap-2 max-w-full"
               style={{ background: 'var(--pill-bg)', color: 'var(--pill-ink)' }}
             >
               {route === 'app' && walletAddress && (

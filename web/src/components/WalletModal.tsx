@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import { POPULAR_WALLETS, type DiscoveredProvider } from '../lib/wallet';
 import { WalletBrandIcon } from './Icons';
 
@@ -25,13 +25,19 @@ export function WalletModal({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
-  // Focus entry, focus trap, Escape close, and focus restoration (P0 #4)
+  // Capture trigger BEFORE focusing modal, then move focus inside & restore reliably on close
+  useLayoutEffect(() => {
+    if (!open) return;
+    const active = document.activeElement as HTMLElement | null;
+    if (active && (!dialogRef.current || !dialogRef.current.contains(active))) {
+      previousFocusRef.current = active;
+    }
+    closeBtnRef.current?.focus({ preventScroll: true });
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
 
-    previousFocusRef.current = document.activeElement as HTMLElement | null;
-    // Focus synchronously on mount so immediate keyboard/a11y checks see focus inside modal
-    closeBtnRef.current?.focus({ preventScroll: true });
     const raf = requestAnimationFrame(() => {
       if (dialogRef.current && !dialogRef.current.contains(document.activeElement)) {
         closeBtnRef.current?.focus({ preventScroll: true });
@@ -122,7 +128,6 @@ export function WalletModal({
           </div>
           <button
             ref={closeBtnRef}
-            autoFocus
             onClick={onClose}
             aria-label="Close wallet modal"
             className="min-w-[44px] min-h-[44px] text-xs mono px-2.5 py-1 rounded-xl cursor-pointer flex items-center justify-center"
