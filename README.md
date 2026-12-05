@@ -36,7 +36,7 @@ After settlement, the current claim holder receives the tokens and/or refund. Ou
 - **Transferable claims:** ERC-721 claims can be listed, bought, and transferred mid-auction.
 - **Griefing-resistant settlement:** permissionless exit/claim cannot steal or strand funds.
 - **Deterministic agents:** TypeScript seller, buyer, and settlement agents with explicit budget caps.
-- **Live on Sepolia:** full on-chain E2E proof with 19 recorded transactions.
+- **Sepolia demo:** full on-chain E2E proof with 19 recorded transactions from the original pre-audit fixture.
 - **Production-minded tests:** 20 fork tests, 26 audit regression tests, and 16 buyer policy tests covering reentrancy, stale listings, outsider exits, Permit2, and checkpoint ordering.
 
 ## Architecture
@@ -53,7 +53,10 @@ flowchart LR
     Web[React dashboard] --> Registry
 ```
 
-## Live Sepolia deployment
+## Sepolia demo deployment (pre-audit fixture)
+
+> The addresses below belong to the original hackathon demo. Current `main` includes post-audit
+> security fixes and has not been redeployed; this fixture is retained as reproducible E2E evidence.
 
 | Contract | Address | Explorer |
 |---|---|---|
@@ -155,7 +158,6 @@ contracts/          Foundry workspace and canonical CCA v2.1.0 dependency
 agents/             Deterministic seller / buyer / settlement agents + E2E fixture
 web/                React + Vite dashboard and landing page
 assets/brand/       Official Hokora banner, logos, and favicon
-spikes/             C1/C2 spike records
 docs/               Architecture, decisions, spike notes, and attribution
 deployments/        Live Sepolia addresses + transaction ledger
 ```
@@ -167,6 +169,7 @@ deployments/        Live Sepolia addresses + transaction ledger
 - [Spike findings](docs/SPIKE.md)
 - [Eligibility](docs/eligibility.md)
 - [AI attribution](docs/AI_ATTRIBUTION.md)
+- [Security policy](SECURITY.md)
 
 ## License
 

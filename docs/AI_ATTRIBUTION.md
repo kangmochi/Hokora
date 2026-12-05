@@ -9,7 +9,7 @@ Tools used, and for what.
 
 ## What the AI produced
 
-- `contracts/test/HokoraSpike.t.sol` and `spikes/` — spike harnesses and records.
+- `contracts/test/HokoraSpike.t.sol` — canonical CCA spike tests.
 - `contracts/src/` and `contracts/test/` — core contracts, fork tests, and audit regression tests.
 - Security fixes C1–C5 and X1 — CCA allowlist, burn-before-payout, safe transfers, Permit2, ERC-721 receiver validation, and listing invalidation.
 - `agents/` — deterministic seller, buyer, settlement, policy tests, and E2E fixture.

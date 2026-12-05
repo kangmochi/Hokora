@@ -23,8 +23,9 @@ processes an exit. Re-implementing `cumulativeMps` accounting on-chain would hav
 duplicated protocol logic. Instead:
 
 - `exit(...)` calls the CCA and caches nothing that requires math.
-- `finalize()` reads `tokensFilled` **after** exit and **before** claim as a verification, not a
-  computation, then sweeps `cca.token()` and `cca.currency()` to `ownerOf(tokenId)`.
+- `finalize()` captures the holder, burns the NFT, then reads `tokensFilled` after exit and before
+  claim as a verification, not a computation, and sweeps `cca.token()` and `cca.currency()` to
+  that holder.
 - Listing/trading uses a fixed `askPrice` and needs no fill data.
 
 ## D4 — Off-chain signals for agent decisions
@@ -43,34 +44,20 @@ auction), captures the current holder, burns the NFT, then performs the claim an
 
 The NFT is never burned in `exit`, so a claim can keep trading up to settlement.
 
-## D6 — Bloxchain: one governed BasicAccount for the buyer agent
+## D6 — Plain EOA buyer with a local budget cap
 
-`BasicAccount` minted through the official `BasicFactory`; `GuardController` allowlists exactly
-`(CCABidRegistry, buyBidClaim(uint256,uint256))`. The buyer agent gets one
-`approve(CCABidRegistry, budgetCap)` and nothing else.
+The buyer agent signs and sends `buyBidClaim` from a plain EOA. It enforces `maxAskPrice`, a local
+budget cap, exact-ask slippage, self-purchase protection, and on-chain bid policy checks before
+signing. This keeps the execution path deterministic and compatible with canonical CCA auctions.
 
-Drop ParticleCS if the scoped buyer call cannot be demonstrated within 4 hours of starting it.
+## D7 — Security review gates
 
-## D7 — Parametric facts pinned by the spike
+Before submission, C1–C5 and X1 were fixed and covered by regression tests: CCA allowlisting,
+burn-before-payout, safe ERC-20 transfers, Permit2 funding, ERC-721 receiver validation, and
+listing invalidation. The audit regression suite must remain green in CI.
 
-| Fact | Value | Consequence |
-|---|---|---|
-| `timeLockPeriodSec` minimum | `86400` | any smaller value reverts `InvalidTimeLockPeriod` |
-| Guard rejection error | `ResourceNotFound(bytes32)` | unregistered selector; not `NoPermission` |
-| Sepolia factory gas overlay | `100_000_000` | Anvil needs `--enable-tx-gas-limit --gas-limit 200000000` |
-| Fork block used for spike | `12266389` | public RPC dropped blocks without pinning |
+## D8 — Transparent demo deployment
 
-## D8 — ParticleCS dropped (Uniswap-only submission)
-
-After a 60-minute timebox on the Bloxchain `GuardController` allowed-path, the guard policy
-installs via meta-tx but `requestAndApproveExecution` still rejects the broadcaster with
-`NoPermission` for a runtime-registered selector. Per blueprint §8 ("if autonomous scoped
-execution cannot be made green in 4 hours, drop ParticleCS"), the submission is Uniswap-only:
-
-- The buyer agent signs and sends `buyBidClaim` from a plain EOA with a local budget cap.
-- The GuardController allowed/rejected demo is **not** part of the working path or the video.
-- Findings are preserved in `FEEDBACK.md` for the Bloxchain builder feedback form.
-
-Rationale: Core contracts + 20 fork tests + 26 audit regression tests are green; spending the
-remaining budget on a guard integration that the protocol itself makes hard to configure would
-risk the working demo.
+The Sepolia addresses in the README are the original hackathon demo fixture. Current `main`
+includes post-audit security fixes and has not been redeployed; the README states this explicitly
+so the demo is not mistaken for the hardened deployment.

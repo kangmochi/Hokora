@@ -1,7 +1,6 @@
 // Buyer agent — deterministic. Scans open listings, buys the first one whose ask fits both the
-// per-purchase maxAskPrice and a local budget cap. Uniswap-only build: the purchase is signed by a
-// plain EOA (ParticleCS was dropped, see docs/DECISIONS.md D8). The budget cap below is the
-// replacement for the GuardController spend limit and is enforced BEFORE any transaction is sent.
+// per-purchase maxAskPrice and a local budget cap. The purchase is signed by a plain EOA, and the
+// budget cap is enforced BEFORE any transaction is sent.
 //
 // Usage: node src/buyer.ts <registry> <maxAskPriceWei> <budgetWei> [maxTokenId]
 import { zeroAddress } from 'viem';

@@ -42,7 +42,7 @@ const FAQ_ITEMS = [
   },
   {
     q: 'How do the Seller, Buyer, and Settlement agents work in the shipped build?',
-    a: 'All three agents are deterministic TypeScript services driven by on-chain CCA events and checkpoints. The shipped Uniswap-only buyer executes from a plain EOA with a strict local budget cap (Bloxchain/ParticleCS was parked in Decision D8 to keep the canonical CCA path clean).',
+    a: 'All three agents are deterministic TypeScript services driven by on-chain CCA events and checkpoints. The buyer executes from a plain EOA with a strict local budget cap and validates the pod, bid economics, allowlist, and auction state before signing.',
   },
   {
     q: 'Why wrap each bid in a BidPod instead of forking Uniswap CCA?',

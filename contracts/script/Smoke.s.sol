@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-// SPV: proves the deployed auction is funded and accepts a bid. Runs on a fork, no broadcast.
+// Local fork smoke test: proves the deployed auction is funded and accepts a bid.
+// Reads PRIVATE_KEY from the environment; never commit a real key.
 import {Script} from "forge-std/Script.sol";
 import {console} from "forge-std/console.sol";
 import {ContinuousClearingAuction} from "cca/src/ContinuousClearingAuction.sol";
@@ -10,7 +11,7 @@ import {CCABidRegistry} from "../src/CCABidRegistry.sol";
 
 contract Smoke is Script {
     function run() external {
-        uint256 pk = 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80;
+        uint256 pk = vm.envUint("PRIVATE_KEY");
         address deployer = vm.addr(pk);
         vm.deal(deployer, 10 ether);
 
