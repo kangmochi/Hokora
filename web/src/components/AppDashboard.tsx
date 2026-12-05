@@ -113,6 +113,11 @@ export function AppDashboard({
   const [busyPodId, setBusyPodId] = useState<number | null>(null);
   const [policyAllow, setPolicyAllow] = useState(true);
   const [txError, setTxError] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createAuction, setCreateAuction] = useState<string>(CONTRACTS.auction);
+  const [createAmountEth, setCreateAmountEth] = useState('0.001');
+  const [createMaxPriceQ96, setCreateMaxPriceQ96] = useState('158456325028528675187087900672');
+  const [creatingBid, setCreatingBid] = useState(false);
   const [receiptKey, setReceiptKey] = useState(0);
   const [sepoliaReceipt, setSepoliaReceipt] = useState<ReceiptState>(DEFAULT_SEPOLIA_RECEIPT);
   const [demoReceipt, setDemoReceipt] = useState<ReceiptState>(DEFAULT_DEMO_RECEIPT);
@@ -134,11 +139,21 @@ export function AppDashboard({
   }, [activeListings, walletAddress]);
 
   const activityFeed = useMemo(() => {
+    const rpcLogs = snapshot?.recentLogs ?? [];
+    const seen = new Set<string>();
+    const dedup = (items: ActivityEvent[]) =>
+      items.filter((ev) => {
+        const key = ev.txHash ? `${ev.txHash.toLowerCase()}-${ev.action}` : ev.id;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+
     if (mode === 'demo') {
-      return [...demoEvents, ...SEPOLIA_ACTIVITY_EVENTS].slice(0, 8);
+      return dedup([...demoEvents, ...rpcLogs, ...SEPOLIA_ACTIVITY_EVENTS]).slice(0, 8);
     }
-    return [...liveEvents, ...SEPOLIA_ACTIVITY_EVENTS].slice(0, 8);
-  }, [mode, demoEvents, liveEvents]);
+    return dedup([...liveEvents, ...rpcLogs, ...SEPOLIA_ACTIVITY_EVENTS]).slice(0, 8);
+  }, [mode, demoEvents, liveEvents, snapshot?.recentLogs]);
 
   const pushReceipt = (next: ReceiptState) => {
     if (next.isSimulated) {
@@ -284,6 +299,135 @@ export function AppDashboard({
       setTxError(err instanceof Error ? err.message.slice(0, 140) : 'Transaction rejected.');
     } finally {
       setBusyPodId(null);
+    }
+  };
+
+  const isDefaultAuctionEnded = Boolean(
+    snapshot &&
+      createAuction.toLowerCase() === CONTRACTS.auction.toLowerCase() &&
+      snapshot.blockNumber >= snapshot.endBlock
+  );
+
+  const handleCreateBidPod = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTxError(null);
+    const amountNum = Number(createAmountEth);
+    if (!Number.isFinite(amountNum) || amountNum <= 0) {
+      setTxError('Enter a valid positive ETH bid amount.');
+      return;
+    }
+
+    if (mode === 'demo') {
+      const nextId = demoPods.length + 1;
+      const lockedLabel = `${amountNum.toFixed(4)} ETH`;
+      setCreatingBid(true);
+      pushReceipt({
+        token: `#0${nextId}`,
+        action: 'createPodAndBid',
+        amount: lockedLabel,
+        status: 'Simulating...',
+        source: 'DEMO MODE',
+        ok: true,
+        isSimulated: true,
+        txHash: null,
+      });
+      setTimeout(() => {
+        setDemoPods((prev) => [
+          {
+            id: nextId,
+            title: `BidPod-0${nextId}`,
+            locked: lockedLabel,
+            ask: '—',
+            seal: '封 · LOCKED',
+            action: 'Simulate List',
+            fn: 'list',
+          },
+          ...prev,
+        ]);
+        setDemoEvents((prev) => [
+          {
+            id: `demo-create-${Date.now()}-${nextId}`,
+            action: 'Created',
+            podLabel: `BidPod #0${nextId}`,
+            amount: lockedLabel,
+            actor: 'Demo Session',
+            block: DEMO_PHASES[scrubber].blk,
+            source: 'demo',
+            txHash: null,
+          },
+          ...prev,
+        ]);
+        pushReceipt({
+          token: `#0${nextId}`,
+          action: 'createPodAndBid',
+          amount: lockedLabel,
+          status: 'Simulated',
+          source: 'DEMO MODE',
+          ok: true,
+          isSimulated: true,
+          txHash: null,
+        });
+        setCreatingBid(false);
+        setCreateOpen(false);
+      }, 450);
+      return;
+    }
+
+    if (!walletClient || !walletAddress) {
+      onRequireWallet();
+      return;
+    }
+    if (wrongNetwork) {
+      onSwitchToSepolia();
+      return;
+    }
+    if (!/^0x[a-fA-F0-9]{40}$/.test(createAuction.trim())) {
+      setTxError('Enter a valid Sepolia Uniswap CCA v2.1.0 contract address (0x...).');
+      return;
+    }
+    try {
+      setCreatingBid(true);
+      const amountWei = parseEther(createAmountEth.trim());
+      const maxPrice = BigInt(createMaxPriceQ96.trim() || '0');
+      const hash = await walletClient.writeContract({
+        address: CONTRACTS.registry,
+        abi: REGISTRY_ABI,
+        functionName: 'createPodAndBid',
+        args: [createAuction.trim() as Address, maxPrice, amountWei, '0x'],
+        value: amountWei,
+        account: walletAddress,
+        chain: sepolia,
+      });
+      const amountLabel = `${formatEther(amountWei)} ETH`;
+      setLiveEvents((prev) => [
+        {
+          id: `live-create-${Date.now()}`,
+          action: 'Created',
+          podLabel: 'New BidPod',
+          amount: amountLabel,
+          actor: shortAddr(walletAddress),
+          block: snapshot ? `#${snapshot.blockNumber.toLocaleString()}` : 'Pending',
+          source: 'sepolia',
+          txHash: hash,
+        },
+        ...prev,
+      ]);
+      pushReceipt({
+        token: 'NEW',
+        action: 'createPodAndBid',
+        amount: amountLabel,
+        status: 'Submitted on Sepolia',
+        source: 'SEPOLIA TX',
+        ok: true,
+        isSimulated: false,
+        txHash: hash,
+      });
+      setCreateOpen(false);
+      onRefresh();
+    } catch (err) {
+      setTxError(err instanceof Error ? err.message.slice(0, 140) : 'Transaction rejected.');
+    } finally {
+      setCreatingBid(false);
     }
   };
 
@@ -461,8 +605,120 @@ export function AppDashboard({
           >
             {loadingSnapshot ? 'Syncing...' : '↻ Sync'}
           </button>
+
+          {tab === 'market' && (
+            <button
+              aria-expanded={createOpen}
+              onClick={() => setCreateOpen((o) => !o)}
+              className="min-h-[40px] px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
+              style={{
+                background: createOpen ? 'var(--pill-bg)' : 'var(--accent-soft)',
+                color: createOpen ? 'var(--pill-ink)' : 'var(--accent)',
+                border: '1px solid var(--accent)',
+              }}
+            >
+              {createOpen ? 'Close Form' : '+ Create BidPod'}
+            </button>
+          )}
         </div>
       </div>
+
+      {tab === 'market' && createOpen && (
+        <form
+          onSubmit={handleCreateBidPod}
+          className="card-soft p-5 sm:p-6 space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-semibold font-display">
+                {mode === 'demo' ? 'Create Simulated BidPod' : 'Create BidPod on Sepolia'}
+              </h2>
+              <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
+                {mode === 'demo'
+                  ? 'Wrap a simulated bid into a new Demo BidPod claim (gas-free).'
+                  : 'Deploy an isolated EIP-1167 BidPod clone, submit a CCA bid, and mint an ERC-721 claim.'}
+              </p>
+            </div>
+            <span className="text-xs mono" style={{ color: mode === 'demo' ? 'var(--amber)' : 'var(--emerald)' }}>
+              {mode === 'demo' ? 'LOCAL SIMULATION' : 'createPodAndBid()'}
+            </span>
+          </div>
+
+          {mode === 'sepolia' && isDefaultAuctionEnded && (
+            <div
+              className="p-3 rounded-xl text-xs mono"
+              style={{ background: 'var(--amber-soft)', color: 'var(--amber)' }}
+            >
+              Sepolia Auction #1 ({shortAddr(CONTRACTS.auction)}) ended at block #
+              {snapshot?.endBlock.toLocaleString()}. Paste an open Sepolia Uniswap CCA v2.1.0
+              auction address below, or switch to Demo mode to test gas-free.
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs mono">
+            <label className="space-y-1.5 sm:col-span-2">
+              <span style={{ color: 'var(--muted)' }}>CCA Auction Address (Sepolia)</span>
+              <input
+                type="text"
+                value={createAuction}
+                onChange={(e) => setCreateAuction(e.target.value)}
+                disabled={mode === 'demo'}
+                className="w-full min-h-[44px] px-3 py-2 rounded-xl disabled:opacity-60"
+                style={{ background: 'var(--bg-elev)', border: '1px solid var(--line-hi)', color: 'var(--ink)' }}
+              />
+            </label>
+            <label className="space-y-1.5">
+              <span style={{ color: 'var(--muted)' }}>Bid Amount (ETH)</span>
+              <input
+                type="number"
+                step="0.0001"
+                min="0.0001"
+                value={createAmountEth}
+                onChange={(e) => setCreateAmountEth(e.target.value)}
+                className="w-full min-h-[44px] px-3 py-2 rounded-xl"
+                style={{ background: 'var(--bg-elev)', border: '1px solid var(--line-hi)', color: 'var(--ink)' }}
+              />
+            </label>
+            {mode === 'sepolia' && (
+              <label className="space-y-1.5 sm:col-span-3">
+                <span style={{ color: 'var(--muted)' }}>Max Clearing Price (Q96)</span>
+                <input
+                  type="text"
+                  value={createMaxPriceQ96}
+                  onChange={(e) => setCreateMaxPriceQ96(e.target.value)}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl"
+                  style={{ background: 'var(--bg-elev)', border: '1px solid var(--line-hi)', color: 'var(--ink)' }}
+                />
+              </label>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="submit"
+              disabled={creatingBid || (mode === 'sepolia' && (wrongNetwork || isDefaultAuctionEnded))}
+              className="min-h-[44px] px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer disabled:opacity-50"
+              style={{ background: 'var(--accent)', color: '#fff' }}
+            >
+              {creatingBid
+                ? mode === 'demo'
+                  ? 'Simulating...'
+                  : 'Waiting Signature...'
+                : mode === 'demo'
+                ? 'Simulate Create BidPod'
+                : 'Submit Wrapped Bid on Sepolia'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setCreateOpen(false)}
+              className="min-h-[44px] px-4 py-2 rounded-xl text-xs mono cursor-pointer"
+              style={{ background: 'var(--bg-elev)', color: 'var(--ink-2)' }}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* TAB 1: MARKETPLACE (Product-First Order: Listings -> Portfolio Summary -> Recent Activity) */}
       {tab === 'market' && (
@@ -708,7 +964,11 @@ export function AppDashboard({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold font-display">Recent Activity</h2>
                 <span className="text-xs mono" style={{ color: 'var(--muted)' }}>
-                  {mode === 'demo' ? 'Demo + Sepolia Archive' : 'Sepolia On-Chain Events'}
+                  {mode === 'demo'
+                    ? 'Demo + Live Sepolia Logs'
+                    : snapshot && snapshot.recentLogs.length > 0
+                    ? 'Live Sepolia eth_getLogs'
+                    : 'Sepolia On-Chain Events'}
                 </span>
               </div>
 

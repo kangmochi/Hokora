@@ -1,4 +1,4 @@
-import { createPublicClient, http, formatEther, type Address } from 'viem';
+import { createPublicClient, http, formatEther, parseAbiItem, type Address } from 'viem';
 import { sepolia } from 'viem/chains';
 
 export const SEPOLIA_RPC_URL =
@@ -49,6 +49,22 @@ export const REGISTRY_ABI = [
     stateMutability: 'view',
     inputs: [{ name: 'tokenId', type: 'uint256' }],
     outputs: [{ name: '', type: 'address' }],
+  },
+  {
+    type: 'function',
+    name: 'createPodAndBid',
+    stateMutability: 'payable',
+    inputs: [
+      { name: 'cca', type: 'address' },
+      { name: 'maxPriceQ96', type: 'uint256' },
+      { name: 'amount', type: 'uint128' },
+      { name: 'hookData', type: 'bytes' },
+    ],
+    outputs: [
+      { name: 'tokenId', type: 'uint256' },
+      { name: 'pod', type: 'address' },
+      { name: 'bidId', type: 'uint256' },
+    ],
   },
   {
     type: 'function',
@@ -203,6 +219,7 @@ export interface LiveProtocolSnapshot {
   isGraduated: boolean;
   clearingPriceQ96: bigint;
   claims: LiveClaimRecord[];
+  recentLogs: ActivityEvent[];
   connected: boolean;
 }
 
@@ -244,6 +261,104 @@ export function shortAddr(addr: string): string {
   return `${addr.slice(0, 6)}...${addr.slice(-4)}`;
 }
 
+const REGISTRY_EVENT_ABIS = [
+  parseAbiItem('event PodAndBidCreated(uint256 indexed tokenId, address indexed pod, address indexed cca, uint256 bidId)'),
+  parseAbiItem('event ClaimListed(uint256 indexed tokenId, address indexed seller, uint256 askPrice)'),
+  parseAbiItem('event ClaimPurchased(uint256 indexed tokenId, address indexed seller, address indexed buyer, uint256 price)'),
+  parseAbiItem('event ClaimExited(uint256 indexed tokenId, uint256 tokensFilled)'),
+  parseAbiItem('event ClaimSettled(uint256 indexed tokenId, address indexed holder, uint256 tokensOut, uint256 currencyOut)'),
+  parseAbiItem('event ClaimRefunded(uint256 indexed tokenId, address indexed holder, uint256 currencyOut)'),
+] as const;
+
+async function fetchRecentRegistryLogs(currentBlock: bigint): Promise<ActivityEvent[]> {
+  try {
+    // PublicNode Sepolia supports up to 50k-block eth_getLogs windows
+    const fromBlock = currentBlock > 45000n ? currentBlock - 45000n : 0n;
+    const logs = await publicClient.getLogs({
+      address: CONTRACTS.registry,
+      events: REGISTRY_EVENT_ABIS,
+      fromBlock,
+      toBlock: currentBlock,
+    });
+
+    const parsed: ActivityEvent[] = logs
+      .slice(-12)
+      .reverse()
+      .map((log, idx) => {
+        const tokenId = Number((log.args as { tokenId?: bigint }).tokenId ?? 0n);
+        const podLabel = tokenId > 0 ? `BidPod #0${tokenId}` : 'BidPod';
+        const blockStr = log.blockNumber ? `#${log.blockNumber.toLocaleString()}` : 'Recent';
+        const txHash = log.transactionHash ?? null;
+
+        if (log.eventName === 'PodAndBidCreated') {
+          return {
+            id: `log-${txHash ?? idx}-created`,
+            action: 'Created',
+            podLabel,
+            amount: 'Wrapped Bid',
+            actor: shortAddr(String((log.args as { pod?: Address }).pod ?? '')),
+            block: blockStr,
+            source: 'sepolia',
+            txHash,
+          };
+        }
+        if (log.eventName === 'ClaimListed') {
+          const ask = (log.args as { askPrice?: bigint }).askPrice ?? 0n;
+          return {
+            id: `log-${txHash ?? idx}-listed`,
+            action: 'Listed',
+            podLabel,
+            amount: `${formatEther(ask)} ETH`,
+            actor: shortAddr(String((log.args as { seller?: Address }).seller ?? '')),
+            block: blockStr,
+            source: 'sepolia',
+            txHash,
+          };
+        }
+        if (log.eventName === 'ClaimPurchased') {
+          const price = (log.args as { price?: bigint }).price ?? 0n;
+          return {
+            id: `log-${txHash ?? idx}-purchased`,
+            action: 'Purchased',
+            podLabel,
+            amount: `${formatEther(price)} ETH`,
+            actor: shortAddr(String((log.args as { buyer?: Address }).buyer ?? '')),
+            block: blockStr,
+            source: 'sepolia',
+            txHash,
+          };
+        }
+        if (log.eventName === 'ClaimExited') {
+          return {
+            id: `log-${txHash ?? idx}-exited`,
+            action: 'Exited',
+            podLabel,
+            amount: 'CCA v2.1.0',
+            actor: 'Permissionless',
+            block: blockStr,
+            source: 'sepolia',
+            txHash,
+          };
+        }
+        const holder = (log.args as { holder?: Address }).holder;
+        return {
+          id: `log-${txHash ?? idx}-finalized`,
+          action: 'Finalized',
+          podLabel,
+          amount: log.eventName === 'ClaimRefunded' ? 'Refund Sweep' : 'Full Sweep',
+          actor: holder ? shortAddr(String(holder)) : 'Holder',
+          block: blockStr,
+          source: 'sepolia',
+          txHash,
+        };
+      });
+
+    return parsed;
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchProtocolSnapshot(): Promise<LiveProtocolSnapshot> {
   const [blockNumber, nextId, startBlock, endBlock, claimBlock, isGraduated, clearingPriceQ96] =
     await Promise.all([
@@ -259,6 +374,8 @@ export async function fetchProtocolSnapshot(): Promise<LiveProtocolSnapshot> {
       publicClient.readContract({ address: CONTRACTS.auction, abi: CCA_ABI, functionName: 'isGraduated' }),
       publicClient.readContract({ address: CONTRACTS.auction, abi: CCA_ABI, functionName: 'clearingPrice' }),
     ]);
+
+  const recentLogsPromise = fetchRecentRegistryLogs(blockNumber);
 
   const total = Math.min(Number(nextId) - 1, 12);
   const claims: LiveClaimRecord[] = [];
@@ -311,6 +428,8 @@ export async function fetchProtocolSnapshot(): Promise<LiveProtocolSnapshot> {
     });
   }
 
+  const recentLogs = await recentLogsPromise;
+
   return {
     blockNumber,
     startBlock,
@@ -319,6 +438,7 @@ export async function fetchProtocolSnapshot(): Promise<LiveProtocolSnapshot> {
     isGraduated,
     clearingPriceQ96,
     claims,
+    recentLogs,
     connected: true,
   };
 }
