@@ -111,7 +111,7 @@ cd Hokora
 bash install.sh
 
 # 19/19 fork tests
-export SEPOLIA_RPC_URL=https://ethereum-sepolia-rpc.publicnode.com
+export SEPOLIA_RPC_URL=https://sepolia.gateway.tenderly.co
 cd contracts
 forge test --match-path test/HokoraCore.t.sol --fork-url "$SEPOLIA_RPC_URL"
 
