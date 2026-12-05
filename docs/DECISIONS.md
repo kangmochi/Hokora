@@ -39,7 +39,7 @@ No LLM in the core loop; every agent action is deterministic and auditable from 
 
 `exit` is allowed once the auction is over (or the bid is outbid) and only performs the CCA exit.
 `finalize` requires graduation + `block.number >= claimBlock` (or a completed non-graduating
-auction), performs the claim if needed, sweeps to the current holder, then burns the NFT.
+auction), captures the current holder, burns the NFT, then performs the claim and payout.
 
 The NFT is never burned in `exit`, so a claim can keep trading up to settlement.
 
@@ -71,5 +71,6 @@ execution cannot be made green in 4 hours, drop ParticleCS"), the submission is 
 - The GuardController allowed/rejected demo is **not** part of the working path or the video.
 - Findings are preserved in `FEEDBACK.md` for the Bloxchain builder feedback form.
 
-Rationale: Core contracts + 19 fork tests are green; spending the remaining budget on a guard
-integration that the protocol itself makes hard to configure would risk the working demo.
+Rationale: Core contracts + 20 fork tests + 26 audit regression tests are green; spending the
+remaining budget on a guard integration that the protocol itself makes hard to configure would
+risk the working demo.

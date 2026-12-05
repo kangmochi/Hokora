@@ -14,7 +14,7 @@ A secondary market for transferable claims on locked Continuous Clearing Auction
 [![License](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](LICENSE)
 
 ![Solidity](https://img.shields.io/badge/Solidity-0.8.26-3631C4?logo=solidity)
-![Foundry](https://img.shields.io/badge/Foundry-19%2F19%20tests-brightgreen)
+![Foundry](https://img.shields.io/badge/Foundry-20%2F20%20fork%20tests-brightgreen)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![Vercel](https://img.shields.io/badge/Deployed-Vercel-000000?logo=vercel)
@@ -37,7 +37,7 @@ After settlement, the current claim holder receives the tokens and/or refund. Ou
 - **Griefing-resistant settlement:** permissionless exit/claim cannot steal or strand funds.
 - **Deterministic agents:** TypeScript seller, buyer, and settlement agents with explicit budget caps.
 - **Live on Sepolia:** full on-chain E2E proof with 19 recorded transactions.
-- **Production-minded tests:** 19 fork tests covering reentrancy, stale listings, outsider exits, double finalize, and checkpoint ordering.
+- **Production-minded tests:** 20 fork tests, 26 audit regression tests, and 16 buyer policy tests covering reentrancy, stale listings, outsider exits, Permit2, and checkpoint ordering.
 
 ## Architecture
 
@@ -94,7 +94,7 @@ Full machine-readable record with all 19 transaction hashes, block numbers, and 
 | Layer | Technologies |
 |---|---|
 | Smart contracts | Solidity 0.8.26, Foundry, canonical Uniswap CCA v2.1.0 |
-| Contract tests | 20 Sepolia fork tests with griefing and edge-case coverage |
+| Contract tests | 20 Sepolia fork tests + 26 audit regression tests |
 | Agents | TypeScript, viem, deterministic EOA signing |
 | Web app | React 19, TypeScript, Vite, Tailwind CSS |
 | Deployment | Ethereum Sepolia, Vercel |
@@ -115,10 +115,14 @@ export SEPOLIA_RPC_URL=https://sepolia.gateway.tenderly.co
 cd contracts
 forge test --match-path test/HokoraCore.t.sol --fork-url "$SEPOLIA_RPC_URL"
 
-# Agents typecheck
+# 26/26 audit regression tests
+forge test --match-path test/AuditPoC.t.sol
+
+# Agents typecheck + 16/16 buyer policy tests
 cd ../agents
 npm ci
 npx tsc --noEmit
+npm test
 
 # Web app
 cd ../web
@@ -131,8 +135,12 @@ The web app reads deployment defaults from `web/.env.example`. Copy it to `.env.
 ## Security invariants
 
 - `claimTokens` is permissionless but always pays the **bid owner**, never the caller.
+- `createPodAndBid` only accepts CCA auctions enabled by the registry owner through `allowedAuction`.
+- `finalize` and `withdraw` burn the NFT before any payout or external call (CEI), so it cannot be sold from a settlement callback.
+- ERC20 bids approve canonical Permit2 and authorize the CCA before submission; token and currency payouts use `SafeTransferLib`.
+- ERC-721 `safeTransferFrom` uses `call` and requires the exact `0x150b7a02` receiver selector.
+- `_beforeTokenTransfer` clears `listed`, `askPrice`, and `seller`, and emits `ClaimListingCancelled` only when a listing was active.
 - `BidPod.finalize` checkpoints internally before claiming, removing agent ordering dependencies.
-- Listings store the seller; purchases revert if the listing owner changed.
 - Every state-changing registry entrypoint is protected against reentrancy.
 - Double exit and double finalize revert explicitly.
 - The pod performs no fill math; settlement data comes from the canonical CCA.
@@ -142,7 +150,7 @@ The web app reads deployment defaults from `web/.env.example`. Copy it to `.env.
 ```text
 contracts/          Foundry workspace and canonical CCA v2.1.0 dependency
   src/              CCABidRegistry, BidPod, CCABidVaultFactory, ERC721Minimal
-  test/             20 fork tests, including griefing and stale-listing cases
+  test/             20 fork tests + 26 audit regression tests
   script/           Deploy.s.sol + Smoke.s.sol
 agents/             Deterministic seller / buyer / settlement agents + E2E fixture
 web/                React + Vite dashboard and landing page

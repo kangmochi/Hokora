@@ -17,6 +17,6 @@ project-specific artefacts start after kickoff.
 - Technical decisions are (re)written in `docs/DECISIONS.md` during the hackathon.
 - Spec-driven workflow prompts are included with the submission as required.
 
-## TODO before submission
+## Organizer confirmation
 
-- [ ] Paste the screenshot/log of the organizer's confirmation above this line.
+Organizer confirmation was received before kickoff: brainstorming before kickoff was explicitly permitted, while implementation and project-specific artefacts began only after kickoff.

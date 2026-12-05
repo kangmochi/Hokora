@@ -39,6 +39,9 @@ jobs:
         env:
           SEPOLIA_RPC_URL: ${{ vars.SEPOLIA_RPC_URL || 'https://sepolia.gateway.tenderly.co' }}
         run: forge test --match-path test/HokoraCore.t.sol --fork-url "$SEPOLIA_RPC_URL"
+      - name: Run audit regression tests
+        working-directory: contracts
+        run: forge test --match-path test/AuditPoC.t.sol
 
   agents:
     name: Agents (TypeScript)
@@ -55,6 +58,7 @@ jobs:
           cache-dependency-path: agents/package-lock.json
       - run: npm ci
       - run: npx tsc --noEmit
+      - run: npm test
 
   web:
     name: Web (Vite build)
