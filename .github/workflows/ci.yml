@@ -19,8 +19,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
+      - name: Init pinned submodules
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init contracts/lib/cca contracts/lib/forge-std
+          git -C contracts/lib/cca submodule update --init \
+            lib/blocknumberish \
+            lib/liquidity-launcher \
+            lib/openzeppelin-contracts \
+            lib/permit2 \
+            lib/solady \
+            lib/v4-periphery
+          git -C contracts/lib/cca/lib/v4-periphery submodule update --init lib/v4-core
       - uses: foundry-rs/foundry-toolchain@v1
         with:
           version: stable

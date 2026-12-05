@@ -104,10 +104,10 @@ Full machine-readable record with all 19 transaction hashes, block numbers, and 
 > Requires Git, Foundry, Node.js 20+, and npm.
 
 ```bash
-git clone --recurse-submodules https://github.com/kangmochi/Hokora.git
+git clone https://github.com/kangmochi/Hokora.git
 cd Hokora
 
-# Install pinned Foundry libraries
+# Install pinned Foundry libraries and submodules
 bash install.sh
 
 # 19/19 fork tests
