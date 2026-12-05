@@ -140,7 +140,6 @@ input:focus-visible,
 .orb-toggle-btn {
   min-width: 58px;
   min-height: 44px;
-  display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;

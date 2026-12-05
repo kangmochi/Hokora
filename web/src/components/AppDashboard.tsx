@@ -69,6 +69,28 @@ const PIPE_CAPTIONS = [
   'Settlement Agent computes checkpoint hints for exit() & finalize() sweep',
 ];
 
+const DEFAULT_SEPOLIA_RECEIPT: ReceiptState = {
+  token: '#01',
+  action: 'buyBidClaim',
+  amount: '0.0004 ETH',
+  status: 'Settled on Sepolia',
+  source: 'SEPOLIA PROOF',
+  ok: true,
+  isSimulated: false,
+  txHash: '0x1640ec84f83c4b97aaf1d44a5b979e8115c3ccd4803917528ec33024f936b717',
+};
+
+const DEFAULT_DEMO_RECEIPT: ReceiptState = {
+  token: '—',
+  action: 'Select a Demo Claim',
+  amount: '—',
+  status: 'Demo Ready',
+  source: 'DEMO MODE',
+  ok: true,
+  isSimulated: true,
+  txHash: null,
+};
+
 export function AppDashboard({
   snapshot,
   loadingSnapshot,
@@ -92,16 +114,10 @@ export function AppDashboard({
   const [policyAllow, setPolicyAllow] = useState(true);
   const [txError, setTxError] = useState<string | null>(null);
   const [receiptKey, setReceiptKey] = useState(0);
-  const [receipt, setReceipt] = useState<ReceiptState>({
-    token: '#01',
-    action: 'buyBidClaim',
-    amount: '0.0004 ETH',
-    status: 'Settled on Sepolia',
-    source: 'SEPOLIA PROOF',
-    ok: true,
-    isSimulated: false,
-    txHash: '0x1640ec84f83c4b97aaf1d44a5b979e8115c3ccd4803917528ec33024f936b717',
-  });
+  const [sepoliaReceipt, setSepoliaReceipt] = useState<ReceiptState>(DEFAULT_SEPOLIA_RECEIPT);
+  const [demoReceipt, setDemoReceipt] = useState<ReceiptState>(DEFAULT_DEMO_RECEIPT);
+
+  const receipt = mode === 'demo' ? demoReceipt : sepoliaReceipt;
 
   const wrongNetwork = Boolean(walletAddress && walletChainId !== null && walletChainId !== sepolia.id);
   const allClaims = snapshot?.claims ?? [];
@@ -125,12 +141,29 @@ export function AppDashboard({
   }, [mode, demoEvents, liveEvents]);
 
   const pushReceipt = (next: ReceiptState) => {
-    setReceipt(next);
+    if (next.isSimulated) {
+      setDemoReceipt(next);
+    } else {
+      setSepoliaReceipt(next);
+    }
     setReceiptKey((k) => k + 1);
   };
 
   const handleDemoAction = (pod: DemoPod) => {
+    const amount = pod.ask === '—' ? pod.locked : pod.ask;
     setBusyPodId(pod.id);
+    // Immediately replace receipt with a pending demo state so no real tx is ever shown during simulation
+    pushReceipt({
+      token: `#0${pod.id}`,
+      action: pod.fn,
+      amount,
+      status: 'Simulating...',
+      source: 'DEMO MODE',
+      ok: true,
+      isSimulated: true,
+      txHash: null,
+    });
+
     setTimeout(() => {
       setDemoPods((prev) =>
         prev.map((p) =>
@@ -149,7 +182,7 @@ export function AppDashboard({
           id: `demo-${Date.now()}-${pod.id}`,
           action: actionLabel,
           podLabel: `BidPod #0${pod.id}`,
-          amount: pod.ask === '—' ? pod.locked : pod.ask,
+          amount,
           actor: 'Demo Session',
           block: DEMO_PHASES[scrubber].blk,
           source: 'demo',
@@ -161,7 +194,7 @@ export function AppDashboard({
       pushReceipt({
         token: `#0${pod.id}`,
         action: pod.fn,
-        amount: pod.ask === '—' ? pod.locked : pod.ask,
+        amount,
         status: 'Simulated',
         source: 'DEMO MODE',
         ok: true,
@@ -324,7 +357,7 @@ export function AppDashboard({
       >
         <nav
           aria-label="Dashboard sections"
-          className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0"
+          className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 w-full lg:w-auto"
         >
           {(
             [
@@ -340,7 +373,7 @@ export function AppDashboard({
                 key={item.id}
                 aria-current={active ? 'page' : undefined}
                 onClick={() => setTab(item.id)}
-                className="min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap cursor-pointer transition-colors"
+                className="min-h-[44px] px-3 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-medium text-center cursor-pointer transition-colors"
                 style={{
                   background: active ? 'var(--pill-bg)' : 'var(--bg-elev)',
                   color: active ? 'var(--pill-ink)' : 'var(--ink-2)',
@@ -358,13 +391,13 @@ export function AppDashboard({
             className="min-h-[40px] px-3 py-1.5 rounded-full text-xs mono font-semibold inline-flex items-center gap-2"
             style={{
               background:
-                mode === 'demo'
+                tab === 'market' && mode === 'demo'
                   ? 'var(--accent-soft)'
                   : rpcError
                   ? 'var(--amber-soft)'
                   : 'var(--emerald-soft)',
               color:
-                mode === 'demo'
+                tab === 'market' && mode === 'demo'
                   ? 'var(--accent)'
                   : rpcError
                   ? 'var(--amber)'
@@ -375,49 +408,51 @@ export function AppDashboard({
               className="w-1.5 h-1.5 rounded-full"
               style={{
                 background:
-                  mode === 'demo'
+                  tab === 'market' && mode === 'demo'
                     ? 'var(--accent)'
                     : rpcError
                     ? 'var(--amber)'
                     : 'var(--emerald)',
               }}
             />
-            {mode === 'demo'
+            {tab === 'market' && mode === 'demo'
               ? 'DEMO MODE · SIMULATED'
               : rpcError
               ? 'SEPOLIA · RPC STALE'
               : 'SEPOLIA · ON-CHAIN'}
           </span>
 
-          <div
-            className="p-0.5 rounded-full flex text-xs mono"
-            style={{ background: 'var(--bg-elev)', border: '1px solid var(--line)' }}
-          >
-            <button
-              aria-pressed={mode === 'sepolia'}
-              onClick={() => setMode('sepolia')}
-              className="min-h-[40px] px-3 py-1 rounded-full cursor-pointer transition-all"
-              style={{
-                background: mode === 'sepolia' ? 'var(--pill-bg)' : 'transparent',
-                color: mode === 'sepolia' ? 'var(--pill-ink)' : 'var(--muted)',
-                fontWeight: mode === 'sepolia' ? 600 : 400,
-              }}
+          {tab === 'market' && (
+            <div
+              className="p-0.5 rounded-full flex text-xs mono"
+              style={{ background: 'var(--bg-elev)', border: '1px solid var(--line)' }}
             >
-              Sepolia
-            </button>
-            <button
-              aria-pressed={mode === 'demo'}
-              onClick={() => setMode('demo')}
-              className="min-h-[40px] px-3 py-1 rounded-full cursor-pointer transition-all"
-              style={{
-                background: mode === 'demo' ? 'var(--pill-bg)' : 'transparent',
-                color: mode === 'demo' ? 'var(--pill-ink)' : 'var(--muted)',
-                fontWeight: mode === 'demo' ? 600 : 400,
-              }}
-            >
-              Demo
-            </button>
-          </div>
+              <button
+                aria-pressed={mode === 'sepolia'}
+                onClick={() => setMode('sepolia')}
+                className="min-h-[40px] px-3 py-1 rounded-full cursor-pointer transition-all"
+                style={{
+                  background: mode === 'sepolia' ? 'var(--pill-bg)' : 'transparent',
+                  color: mode === 'sepolia' ? 'var(--pill-ink)' : 'var(--muted)',
+                  fontWeight: mode === 'sepolia' ? 600 : 400,
+                }}
+              >
+                Sepolia
+              </button>
+              <button
+                aria-pressed={mode === 'demo'}
+                onClick={() => setMode('demo')}
+                className="min-h-[40px] px-3 py-1 rounded-full cursor-pointer transition-all"
+                style={{
+                  background: mode === 'demo' ? 'var(--pill-bg)' : 'transparent',
+                  color: mode === 'demo' ? 'var(--pill-ink)' : 'var(--muted)',
+                  fontWeight: mode === 'demo' ? 600 : 400,
+                }}
+              >
+                Demo
+              </button>
+            </div>
+          )}
 
           <button
             onClick={onRefresh}
