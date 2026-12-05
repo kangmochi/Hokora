@@ -2,8 +2,9 @@
 pragma solidity 0.8.26;
 
 import {ERC721Minimal} from "./ERC721Minimal.sol";
-import {ICCA, IERC20Minimal} from "./interfaces/ICCA.sol";
+import {ICCA} from "./interfaces/ICCA.sol";
 import {BidPod} from "./BidPod.sol";
+import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
 
 /// @title CCABidRegistry
 /// @notice Single ERC-721 collection + marketplace entrypoint for claims on locked CCA bids.
@@ -50,9 +51,11 @@ contract CCABidRegistry is ERC721Minimal {
     error NothingToDo();
     error AuctionGraduated();
     error SettlementTooEarly();
-    error TransferFailed();
     error CloneFailed();
     error Reentrancy();
+    error OnlyOwner();
+    error InvalidAuction();
+    error AuctionNotAllowed();
 
     event PodAndBidCreated(uint256 indexed tokenId, address indexed pod, address indexed cca, uint256 bidId);
     event ClaimListed(uint256 indexed tokenId, address indexed seller, uint256 askPrice);
@@ -61,15 +64,19 @@ contract CCABidRegistry is ERC721Minimal {
     event ClaimExited(uint256 indexed tokenId, uint256 tokensFilled);
     event ClaimSettled(uint256 indexed tokenId, address indexed holder, uint256 tokensOut, uint256 currencyOut);
     event ClaimRefunded(uint256 indexed tokenId, address indexed holder, uint256 currencyOut);
+    event AuctionAllowedUpdated(address indexed auction, bool allowed);
 
     /// @notice Currency bids are denominated in (address(0) = native ETH).
     address public immutable CURRENCY;
     /// @notice EIP-1167 implementation every pod clone delegates to.
     address public immutable POD_IMPL;
+    /// @notice Hokora factory allowed to manage the auction allowlist.
+    address public immutable OWNER;
 
     uint256 public nextTokenId = 1;
 
     mapping(uint256 => Claim) public claims;
+    mapping(address => bool) public allowedAuction;
 
     uint256 private _locked;
 
@@ -80,9 +87,22 @@ contract CCABidRegistry is ERC721Minimal {
         _locked = 0;
     }
 
+    modifier onlyOwner() {
+        if (msg.sender != OWNER) revert OnlyOwner();
+        _;
+    }
+
     constructor(address currency_, address podImpl_) ERC721Minimal("Hokora Bid Claims", "HOKORA") {
         CURRENCY = currency_;
         POD_IMPL = podImpl_;
+        OWNER = msg.sender;
+    }
+
+    /// @notice Allow or revoke an auction. Only the deploying Hokora factory can call this.
+    function setAuctionAllowed(address auction, bool allowed) external onlyOwner {
+        if (auction == address(0)) revert InvalidAuction();
+        allowedAuction[auction] = allowed;
+        emit AuctionAllowedUpdated(auction, allowed);
     }
 
     // ------------------------------------------------------------------ create
@@ -95,6 +115,7 @@ contract CCABidRegistry is ERC721Minimal {
         nonReentrant
         returns (uint256 tokenId, address pod, uint256 bidId)
     {
+        if (!allowedAuction[cca]) revert AuctionNotAllowed();
         if (CURRENCY == address(0)) {
             if (msg.value != amount) revert IncorrectPayment();
         } else if (msg.value != 0) {
@@ -111,8 +132,8 @@ contract CCABidRegistry is ERC721Minimal {
 
         if (CURRENCY == address(0)) {
             BidPod(payable(pod)).depositNative{value: amount}();
-        } else if (!IERC20Minimal(CURRENCY).transferFrom(msg.sender, pod, amount)) {
-            revert TransferFailed();
+        } else {
+            SafeTransferLib.safeTransferFrom(CURRENCY, msg.sender, pod, amount);
         }
 
         bidId = BidPod(payable(pod)).submitWrappedBid(maxPriceQ96, amount, hookData);
@@ -168,7 +189,7 @@ contract CCABidRegistry is ERC721Minimal {
             if (msg.value != price) revert IncorrectPayment();
         } else {
             if (msg.value != 0) revert WrongCurrency();
-            if (!IERC20Minimal(CURRENCY).transferFrom(msg.sender, seller, price)) revert TransferFailed();
+            SafeTransferLib.safeTransferFrom(CURRENCY, msg.sender, seller, price);
         }
 
         // effects before the NFT transfer (which may call the receiver hook)
@@ -178,8 +199,7 @@ contract CCABidRegistry is ERC721Minimal {
         _transfer(seller, msg.sender, tokenId);
 
         if (CURRENCY == address(0)) {
-            (bool ok,) = payable(seller).call{value: price}("");
-            if (!ok) revert TransferFailed();
+            SafeTransferLib.safeTransferETH(seller, price);
         }
 
         emit ClaimPurchased(tokenId, seller, msg.sender, price);
@@ -194,13 +214,15 @@ contract CCABidRegistry is ERC721Minimal {
 
         c.state = ClaimState.ExitedAwaitingClaim;
         c.listed = false;
+        c.askPrice = 0;
         c.seller = address(0);
 
         BidPod(payable(c.pod)).exit(lastFullyFilledCheckpointBlock, outbidBlock);
         emit ClaimExited(tokenId, BidPod(payable(c.pod)).cachedTokensFilled());
     }
 
-    /// @notice Claim if needed, sweep token + currency to the current holder, then burn the NFT.
+    /// @notice Burn the NFT, then sweep token + currency to the holder captured before the burn.
+    /// @dev The NFT is burned before the pod payout so it cannot be sold from a payout callback.
     /// @dev Reverts until the CCA permits claim (claimBlock after graduation, endBlock otherwise).
     function finalize(uint256 tokenId) external nonReentrant returns (uint256 tokensOut, uint256 currencyOut) {
         Claim storage c = claims[tokenId];
@@ -208,9 +230,9 @@ contract CCABidRegistry is ERC721Minimal {
 
         address holder = ownerOf(tokenId);
         c.state = ClaimState.Settled;
+        _burn(tokenId);
 
         (tokensOut, currencyOut) = BidPod(payable(c.pod)).finalize(holder);
-        _burn(tokenId);
 
         emit ClaimSettled(tokenId, holder, tokensOut, currencyOut);
     }
@@ -227,11 +249,12 @@ contract CCABidRegistry is ERC721Minimal {
         address holder = ownerOf(tokenId);
         c.state = ClaimState.Refunded;
         c.listed = false;
+        c.askPrice = 0;
         c.seller = address(0);
 
+        _burn(tokenId);
         BidPod(payable(c.pod)).exit(0, 0);
         (, currencyOut) = BidPod(payable(c.pod)).finalize(holder);
-        _burn(tokenId);
 
         emit ClaimRefunded(tokenId, holder, currencyOut);
     }
@@ -255,7 +278,12 @@ contract CCABidRegistry is ERC721Minimal {
         }
     }
 
-    // NOTE: no _beforeTokenTransfer hook. Reentrancy is handled by `nonReentrant` on every
-    // state-changing entrypoint; blocking transfers from inside the hook would also block the
-    // registry's own atomic transfer in `buyBidClaim`.
+    function _beforeTokenTransfer(address from, address to, uint256 tokenId) internal override {
+        Claim storage c = claims[tokenId];
+        if (c.listed) emit ClaimListingCancelled(tokenId);
+        c.listed = false;
+        c.askPrice = 0;
+        c.seller = address(0);
+        super._beforeTokenTransfer(from, to, tokenId);
+    }
 }

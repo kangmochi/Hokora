@@ -8,11 +8,12 @@
     "seller": "tsx src/seller.ts",
     "buyer": "tsx src/buyer.ts",
     "settlement": "tsx src/settlement.ts",
-    "e2e": "tsx src/e2e.ts"
+    "e2e": "tsx src/e2e.ts",
+    "test": "tsx --test src/buyerPolicy.test.ts"
   },
   "dependencies": {
     "dotenv": "^17.0.0",
-    "viem": "^2.20.0"
+    "viem": "^2.58.10"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

@@ -70,6 +70,7 @@ contract Deploy is Script {
             ContinuousClearingAuctionFactory(CCA_FACTORY).create(token, TOKEN_SUPPLY, abi.encode(p), salt)
         );
         auction = distributor;
+        hokora.setAuctionAllowed(auction, true);
         console.log("CCA auction     ", auction);
 
         // `create()` does not pull the tokens: the auction must be funded and told about it,

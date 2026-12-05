@@ -44,6 +44,7 @@ contract Smoke is Script {
         );
         t.transfer(auction, 1_000_000e18);
         ContinuousClearingAuction(auction).onTokensReceived();
+        hokora.setAuctionAllowed(auction, true);
 
         // claim through the registry: this is the critical path (pod submits the bid)
         vm.roll(uint64(block.number) + 8);

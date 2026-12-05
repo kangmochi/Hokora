@@ -41,6 +41,7 @@ contract HokoraCoreTest is Test {
         auction = _deployAuction(1);
         factory = new CCABidVaultFactory(address(0)); // native ETH market
         registry = CCABidRegistry(payable(factory.REGISTRY()));
+        factory.setAuctionAllowed(address(auction), true);
     }
 
     // ---------------------------------------------------------------- upstream helpers
@@ -54,13 +55,17 @@ contract HokoraCoreTest is Test {
     }
 
     function _deployAuction(uint128 required) internal returns (ContinuousClearingAuction a) {
+        return _deployAuction(required, address(0));
+    }
+
+    function _deployAuction(uint128 required, address currency) internal returns (ContinuousClearingAuction a) {
         // two 50-block steps of 1%/block, matching the upstream schedule builder
         bytes memory steps = abi.encodePacked(
             abi.encodePacked(uint24(MPS_1_PERCENT), uint40(50)), abi.encodePacked(uint24(MPS_1_PERCENT), uint40(50))
         );
 
         AuctionParameters memory p = AuctionParameters({
-            currency: address(0),
+            currency: currency,
             tokensRecipient: address(this),
             fundsRecipient: address(this),
             startBlock: uint64(block.number),
@@ -240,6 +245,7 @@ contract HokoraCoreTest is Test {
         auction = _deployAuction(type(uint128).max);
         factory = new CCABidVaultFactory(address(0));
         registry = CCABidRegistry(payable(factory.REGISTRY()));
+        factory.setAuctionAllowed(address(auction), true);
 
         (uint256 tokenId,) = _createClaim(tickNumberToPriceX96(2), 5 ether);
         uint256 sellerBefore = seller.balance;
@@ -414,7 +420,7 @@ contract HokoraCoreTest is Test {
 
         vm.deal(buyer, 3 ether);
         vm.prank(buyer);
-        vm.expectRevert(CCABidRegistry.ListingSuperseded.selector);
+        vm.expectRevert(CCABidRegistry.ClaimNotListed.selector);
         registry.buyBidClaim{value: 3 ether}(1, 3 ether);
 
         assertEq(registry.ownerOf(1), latecomer, "ownership unchanged");
@@ -439,6 +445,33 @@ contract HokoraCoreTest is Test {
         assertEq(token.balanceOf(seller) - before, tokensOut, "holder received the tokens");
     }
 
+    /// 20. ERC20 currency bids use the canonical Permit2 deployment on the fork.
+    function test_20_erc20CreatePodAndBid_withPermit2() public {
+        address permit2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
+        assertGt(permit2.code.length, 0, "canonical Permit2 exists on Sepolia");
+
+        MockERC20 currency = new MockERC20();
+        auction = _deployAuction(1, address(currency));
+        factory = new CCABidVaultFactory(address(currency));
+        registry = CCABidRegistry(payable(factory.REGISTRY()));
+        factory.setAuctionAllowed(address(auction), true);
+
+        uint128 amount = 20 ether;
+        currency.mint(seller, amount);
+        vm.prank(seller);
+        currency.approve(address(registry), amount);
+        vm.prank(seller);
+        (uint256 tokenId, address pod, uint256 bidId) =
+            registry.createPodAndBid(address(auction), tickNumberToPriceX96(2), amount, bytes(""));
+
+        assertEq(registry.ownerOf(tokenId), seller);
+        assertEq(BidPod(payable(pod)).cca(), address(auction));
+        assertEq(auction.bids(bidId).owner, pod, "pod owns the ERC20 CCA bid");
+        assertEq(currency.balanceOf(seller), 0);
+        assertEq(currency.balanceOf(address(auction)), amount, "CCA received ERC20 currency");
+        assertEq(currency.balanceOf(pod), 0, "pod emptied");
+    }
+
     // ---------------------------------------------------------------- views
 
     function _state(uint256 tokenId) internal view returns (CCABidRegistry.ClaimState st) {
@@ -460,13 +493,26 @@ contract HokoraCoreTest is Test {
 
 contract MockERC20 {
     mapping(address => uint256) public balanceOf;
+    mapping(address => mapping(address => uint256)) public allowance;
 
     function mint(address to, uint256 amt) external {
         balanceOf[to] += amt;
     }
 
+    function approve(address spender, uint256 amt) external returns (bool) {
+        allowance[msg.sender][spender] = amt;
+        return true;
+    }
+
     function transfer(address to, uint256 amt) external returns (bool) {
         balanceOf[msg.sender] -= amt;
+        balanceOf[to] += amt;
+        return true;
+    }
+
+    function transferFrom(address from, address to, uint256 amt) external returns (bool) {
+        if (allowance[from][msg.sender] != type(uint256).max) allowance[from][msg.sender] -= amt;
+        balanceOf[from] -= amt;
         balanceOf[to] += amt;
         return true;
     }

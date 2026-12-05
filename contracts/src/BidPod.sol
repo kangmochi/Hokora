@@ -2,6 +2,8 @@
 pragma solidity 0.8.26;
 
 import {ICCA, IERC20Minimal} from "./interfaces/ICCA.sol";
+import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
+import {IPermit2} from "permit2/src/interfaces/IPermit2.sol";
 
 /// @title BidPod
 /// @notice Escrow + CCA interaction for exactly one bid. Deployed as an EIP-1167 minimal proxy by
@@ -14,6 +16,8 @@ import {ICCA, IERC20Minimal} from "./interfaces/ICCA.sol";
 ///      - Any outsider may trigger exit/claim on the CCA; that cannot move value off the pod.
 ///      - Only the registry can finalize, and only after the CCA allows a claim/refund.
 contract BidPod {
+    address constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
+
     error OnlyRegistry();
     error AlreadyInitialized();
     error NotInitialized();
@@ -23,7 +27,6 @@ contract BidPod {
     error FinalizeTooEarly();
     error BidAlreadyWithdrawn();
     error NothingToSweep();
-    error TransferFailed();
 
     /// @notice The registry that owns this pod's lifecycle.
     address public registry;
@@ -73,6 +76,7 @@ contract BidPod {
 
     /// @notice Submit the seller's bid with this pod as the CCA owner.
     /// @dev Caller must have funded this contract before the call (native value or ERC20 transfer).
+    ///      ERC20 bids approve Permit2, then authorize the CCA to pull through Permit2.
     ///      Reverts if the bid was already submitted.
     function submitWrappedBid(uint256 maxPriceQ96, uint128 amount, bytes calldata hookData)
         external
@@ -83,7 +87,10 @@ contract BidPod {
         if (address(currency) == address(0)) {
             bidId = ICCA(cca).submitBid{value: amount}(maxPriceQ96, amount, address(this), hookData);
         } else {
-            currency.approve(cca, amount);
+            SafeTransferLib.safeApproveWithRetry(address(currency), PERMIT2, amount);
+            IPermit2(PERMIT2).approve(
+                address(currency), cca, uint160(amount), uint48(block.timestamp + 1 hours)
+            );
             bidId = ICCA(cca).submitBid(maxPriceQ96, amount, address(this), hookData);
         }
         return bidId;
@@ -152,19 +159,18 @@ contract BidPod {
         address tokenAddr = c.token();
         tokensOut = IERC20Minimal(tokenAddr).balanceOf(address(this));
         if (tokensOut > 0) {
-            if (!IERC20Minimal(tokenAddr).transfer(holder, tokensOut)) revert TransferFailed();
+            SafeTransferLib.safeTransfer(tokenAddr, holder, tokensOut);
         }
 
         if (address(currency) == address(0)) {
             currencyOut = address(this).balance;
             if (currencyOut > 0) {
-                (bool ok,) = payable(holder).call{value: currencyOut}("");
-                if (!ok) revert TransferFailed();
+                SafeTransferLib.safeTransferETH(holder, currencyOut);
             }
         } else {
             currencyOut = currency.balanceOf(address(this));
             if (currencyOut > 0) {
-                if (!currency.transfer(holder, currencyOut)) revert TransferFailed();
+                SafeTransferLib.safeTransfer(address(currency), holder, currencyOut);
             }
         }
 
