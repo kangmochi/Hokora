@@ -20,10 +20,11 @@
   --bg-glass: rgba(18, 20, 28, 0.74);
   --ink: #F4F2EE;
   --ink-2: #B6B2A8;
-  --muted: #7B7872;
+  --muted: #9B9790;
   --line: rgba(244, 242, 238, 0.09);
   --line-hi: rgba(244, 242, 238, 0.20);
   --accent: #F03852;
+  --accent-btn: #C81E3A;
   --accent-soft: rgba(240, 56, 82, 0.14);
   --emerald: #3EC98F;
   --emerald-soft: rgba(62, 201, 143, 0.14);
@@ -46,11 +47,12 @@
   --bg-glass: rgba(255, 255, 255, 0.80);
   --ink: #12141C;
   --ink-2: #4A4843;
-  --muted: #78746C;
+  --muted: #595650;
   --line: rgba(18, 20, 28, 0.09);
   --line-hi: rgba(18, 20, 28, 0.20);
-  --accent: #D92642;
-  --accent-soft: rgba(217, 38, 66, 0.10);
+  --accent: #C81E3A;
+  --accent-btn: #B81833;
+  --accent-soft: rgba(200, 30, 58, 0.10);
   --emerald: #137A54;
   --emerald-soft: rgba(19, 122, 84, 0.10);
   --amber: #B87B0E;
@@ -71,14 +73,18 @@ html, body {
   font-family: var(--font-body);
 }
 
-/* Global high-contrast keyboard focus ring (WCAG 2.2) */
+/* Global high-contrast keyboard focus indicator (WCAG 2.2 AA) */
 button:focus-visible,
 a:focus-visible,
 input:focus-visible,
 [role="button"]:focus-visible,
+[role="tab"]:focus-visible,
+header button:focus,
+header a:focus,
 :focus-visible {
   outline: 2px solid var(--accent) !important;
-  outline-offset: 3px !important;
+  outline-offset: 2px !important;
+  box-shadow: 0 0 0 4px var(--accent-soft) !important;
 }
 
 .hk {

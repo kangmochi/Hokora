@@ -71,7 +71,18 @@ export function WalletModal({
     return () => {
       cancelAnimationFrame(raf);
       document.removeEventListener('keydown', handleKeyDown);
-      previousFocusRef.current?.focus();
+      const restoreTarget = previousFocusRef.current;
+      if (restoreTarget && document.contains(restoreTarget)) {
+        restoreTarget.focus({ preventScroll: true });
+        requestAnimationFrame(() => {
+          if (
+            document.contains(restoreTarget) &&
+            (document.activeElement === document.body || document.activeElement === null)
+          ) {
+            restoreTarget.focus({ preventScroll: true });
+          }
+        });
+      }
     };
   }, [open]);
 

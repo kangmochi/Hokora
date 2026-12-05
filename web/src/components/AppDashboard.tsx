@@ -1,12 +1,14 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { formatEther, parseEther, type Address, type WalletClient } from 'viem';
 import { sepolia } from 'viem/chains';
 import {
+  CCA_ABI,
   CONTRACTS,
   ETHERSCAN_BASE,
   REGISTRY_ABI,
   SEPOLIA_ACTIVITY_EVENTS,
   VERIFIED_SEPOLIA_PROOFS,
+  publicClient,
   shortAddr,
   type ActivityEvent,
   type LiveProtocolSnapshot,
@@ -48,6 +50,16 @@ interface ReceiptState {
   isSimulated: boolean;
   txHash: string | null;
 }
+
+interface PersistedDemoState {
+  mode: 'sepolia' | 'demo';
+  demoPods: DemoPod[];
+  demoOwnedIds: number[];
+  demoEvents: ActivityEvent[];
+  demoReceipt: ReceiptState;
+}
+
+const DEMO_STORAGE_KEY = 'hokora:demo-state-v1';
 
 const INITIAL_DEMO_PODS: DemoPod[] = [
   { id: 1, title: 'BidPod-01', locked: '0.0010 ETH', ask: '0.0004 ETH', seal: '売 · DEMO', action: 'Simulate Buy Claim', fn: 'buyBidClaim' },
@@ -91,6 +103,31 @@ const DEFAULT_DEMO_RECEIPT: ReceiptState = {
   txHash: null,
 };
 
+function loadPersistedDemo(): PersistedDemoState | null {
+  try {
+    const raw = window.sessionStorage.getItem(DEMO_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedDemoState>;
+    if (
+      (parsed.mode === 'sepolia' || parsed.mode === 'demo') &&
+      Array.isArray(parsed.demoPods) &&
+      Array.isArray(parsed.demoOwnedIds) &&
+      Array.isArray(parsed.demoEvents)
+    ) {
+      return {
+        mode: parsed.mode,
+        demoPods: parsed.demoPods,
+        demoOwnedIds: parsed.demoOwnedIds,
+        demoEvents: parsed.demoEvents,
+        demoReceipt: parsed.demoReceipt ?? DEFAULT_DEMO_RECEIPT,
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
 export function AppDashboard({
   snapshot,
   loadingSnapshot,
@@ -103,12 +140,15 @@ export function AppDashboard({
   onRequireWallet,
   onSwitchToSepolia,
 }: AppDashboardProps) {
+  const initialPersisted = useMemo(() => loadPersistedDemo(), []);
+
   const [tab, setTab] = useState<DashboardTab>('market');
-  const [mode, setMode] = useState<'sepolia' | 'demo'>('sepolia');
+  const [mode, setMode] = useState<'sepolia' | 'demo'>(initialPersisted?.mode ?? 'sepolia');
   const [scrubber, setScrubber] = useState(1);
   const [pipeIdx, setPipeIdx] = useState(1);
-  const [demoPods, setDemoPods] = useState<DemoPod[]>(INITIAL_DEMO_PODS);
-  const [demoEvents, setDemoEvents] = useState<ActivityEvent[]>([]);
+  const [demoPods, setDemoPods] = useState<DemoPod[]>(initialPersisted?.demoPods ?? INITIAL_DEMO_PODS);
+  const [demoOwnedIds, setDemoOwnedIds] = useState<number[]>(initialPersisted?.demoOwnedIds ?? []);
+  const [demoEvents, setDemoEvents] = useState<ActivityEvent[]>(initialPersisted?.demoEvents ?? []);
   const [liveEvents, setLiveEvents] = useState<ActivityEvent[]>([]);
   const [busyPodId, setBusyPodId] = useState<number | null>(null);
   const [policyAllow, setPolicyAllow] = useState(true);
@@ -120,7 +160,34 @@ export function AppDashboard({
   const [creatingBid, setCreatingBid] = useState(false);
   const [receiptKey, setReceiptKey] = useState(0);
   const [sepoliaReceipt, setSepoliaReceipt] = useState<ReceiptState>(DEFAULT_SEPOLIA_RECEIPT);
-  const [demoReceipt, setDemoReceipt] = useState<ReceiptState>(DEFAULT_DEMO_RECEIPT);
+  const [demoReceipt, setDemoReceipt] = useState<ReceiptState>(
+    initialPersisted?.demoReceipt ?? DEFAULT_DEMO_RECEIPT
+  );
+
+  // Persist demo state & mode across page refreshes (Audit Low #4)
+  useEffect(() => {
+    try {
+      const payload: PersistedDemoState = {
+        mode,
+        demoPods,
+        demoOwnedIds,
+        demoEvents,
+        demoReceipt,
+      };
+      window.sessionStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [mode, demoPods, demoOwnedIds, demoEvents, demoReceipt]);
+
+  const handleResetDemo = () => {
+    setDemoPods(INITIAL_DEMO_PODS);
+    setDemoOwnedIds([]);
+    setDemoEvents([]);
+    setDemoReceipt(DEFAULT_DEMO_RECEIPT);
+    setReceiptKey((k) => k + 1);
+    setTxError(null);
+  };
 
   const receipt = mode === 'demo' ? demoReceipt : sepoliaReceipt;
 
@@ -137,6 +204,11 @@ export function AppDashboard({
       (c) => c.owner?.toLowerCase() === target || c.seller.toLowerCase() === target
     );
   }, [activeListings, walletAddress]);
+
+  const demoOwnedPods = useMemo(
+    () => demoPods.filter((p) => demoOwnedIds.includes(p.id)),
+    [demoPods, demoOwnedIds]
+  );
 
   const activityFeed = useMemo(() => {
     const rpcLogs = snapshot?.recentLogs ?? [];
@@ -167,7 +239,6 @@ export function AppDashboard({
   const handleDemoAction = (pod: DemoPod) => {
     const amount = pod.ask === '—' ? pod.locked : pod.ask;
     setBusyPodId(pod.id);
-    // Immediately replace receipt with a pending demo state so no real tx is ever shown during simulation
     pushReceipt({
       token: `#0${pod.id}`,
       action: pod.fn,
@@ -183,10 +254,24 @@ export function AppDashboard({
       setDemoPods((prev) =>
         prev.map((p) =>
           p.id === pod.id
-            ? { ...p, done: true, seal: pod.fn === 'finalize' ? '済 · SETTLED' : '済 · SIMULATED' }
+            ? {
+                ...p,
+                done: true,
+                seal:
+                  pod.fn === 'finalize'
+                    ? '済 · SETTLED'
+                    : pod.fn === 'buyBidClaim'
+                    ? '済 · OWNED'
+                    : '済 · SIMULATED',
+              }
             : p
         )
       );
+      if (pod.fn === 'buyBidClaim') {
+        setDemoOwnedIds((prev) => (prev.includes(pod.id) ? prev : [pod.id, ...prev]));
+      } else if (pod.fn === 'finalize') {
+        setDemoOwnedIds((prev) => prev.filter((id) => id !== pod.id));
+      }
       setBusyPodId(null);
 
       const actionLabel: ActivityEvent['action'] =
@@ -303,9 +388,8 @@ export function AppDashboard({
   };
 
   const isDefaultAuctionEnded = Boolean(
-    snapshot &&
-      createAuction.toLowerCase() === CONTRACTS.auction.toLowerCase() &&
-      snapshot.blockNumber >= snapshot.endBlock
+    createAuction.trim().toLowerCase() === CONTRACTS.auction.toLowerCase() &&
+      (!snapshot || snapshot.blockNumber >= snapshot.endBlock)
   );
 
   const handleCreateBidPod = async (e: React.FormEvent) => {
@@ -318,7 +402,7 @@ export function AppDashboard({
     }
 
     if (mode === 'demo') {
-      const nextId = demoPods.length + 1;
+      const nextId = demoPods.reduce((max, p) => Math.max(max, p.id), 0) + 1;
       const lockedLabel = `${amountNum.toFixed(4)} ETH`;
       setCreatingBid(true);
       pushReceipt({
@@ -338,12 +422,13 @@ export function AppDashboard({
             title: `BidPod-0${nextId}`,
             locked: lockedLabel,
             ask: '—',
-            seal: '封 · LOCKED',
+            seal: '封 · OWNED',
             action: 'Simulate List',
             fn: 'list',
           },
           ...prev,
         ]);
+        setDemoOwnedIds((prev) => [nextId, ...prev]);
         setDemoEvents((prev) => [
           {
             id: `demo-create-${Date.now()}-${nextId}`,
@@ -373,6 +458,19 @@ export function AppDashboard({
       return;
     }
 
+    // Audit Medium #1: Hard guard BEFORE requesting any wallet signature on ended auctions
+    const auctionAddr = createAuction.trim();
+    if (!/^0x[a-fA-F0-9]{40}$/.test(auctionAddr)) {
+      setTxError('Enter a valid Sepolia Uniswap CCA v2.1.0 contract address (0x...).');
+      return;
+    }
+    if (isDefaultAuctionEnded) {
+      setTxError(
+        'Sepolia Auction #1 has already ended at block #12,267,490. Enter an open Sepolia CCA v2.1.0 auction address or switch to Demo mode.'
+      );
+      return;
+    }
+
     if (!walletClient || !walletAddress) {
       onRequireWallet();
       return;
@@ -381,19 +479,32 @@ export function AppDashboard({
       onSwitchToSepolia();
       return;
     }
-    if (!/^0x[a-fA-F0-9]{40}$/.test(createAuction.trim())) {
-      setTxError('Enter a valid Sepolia Uniswap CCA v2.1.0 contract address (0x...).');
-      return;
-    }
+
     try {
       setCreatingBid(true);
+      // Pre-flight check on target CCA auction endBlock before prompting wallet signature
+      const [currentBlk, targetEndBlock] = await Promise.all([
+        publicClient.getBlockNumber(),
+        publicClient.readContract({
+          address: auctionAddr as Address,
+          abi: CCA_ABI,
+          functionName: 'endBlock',
+        }),
+      ]);
+      if (currentBlk >= targetEndBlock) {
+        setTxError(
+          `Auction ${shortAddr(auctionAddr)} already ended at block #${targetEndBlock.toLocaleString()}. No signature requested.`
+        );
+        return;
+      }
+
       const amountWei = parseEther(createAmountEth.trim());
       const maxPrice = BigInt(createMaxPriceQ96.trim() || '0');
       const hash = await walletClient.writeContract({
         address: CONTRACTS.registry,
         abi: REGISTRY_ABI,
         functionName: 'createPodAndBid',
-        args: [createAuction.trim() as Address, maxPrice, amountWei, '0x'],
+        args: [auctionAddr as Address, maxPrice, amountWei, '0x'],
         value: amountWei,
         account: walletAddress,
         chain: sepolia,
@@ -433,10 +544,12 @@ export function AppDashboard({
 
   const phaseMeta = DEMO_PHASES[scrubber];
   const remainingDemoPods = demoPods.filter((p) => !p.done).length;
+  const isDemoContext = mode === 'demo' && (tab === 'market' || tab === 'portfolio');
+  const myClaimsBadgeCount = mode === 'demo' ? demoOwnedPods.length : myClaims.length;
+  const showMyClaimsCount = mode === 'demo' || Boolean(walletAddress);
 
   return (
     <main className="max-w-6xl mx-auto px-4 sm:px-8 py-6 space-y-5">
-      {/* Alert Banners */}
       {rpcError && (
         <div
           role="alert"
@@ -477,7 +590,7 @@ export function AppDashboard({
           <button
             onClick={onSwitchToSepolia}
             className="min-h-[44px] px-4 py-2 rounded-xl font-semibold cursor-pointer"
-            style={{ background: 'var(--accent)', color: '#fff' }}
+            style={{ background: 'var(--accent-btn)', color: '#fff' }}
           >
             Switch to Sepolia
           </button>
@@ -494,19 +607,23 @@ export function AppDashboard({
         </div>
       )}
 
-      {/* Labeled Primary Navigation Tab Bar + Compact Mode Controls */}
+      {/* Accessible ARIA Tablist + >=44px Dashboard Controls */}
       <div
         className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b"
         style={{ borderColor: 'var(--line)' }}
       >
-        <nav
+        <div
+          role="tablist"
           aria-label="Dashboard sections"
           className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 w-full lg:w-auto"
         >
           {(
             [
               { id: 'market', label: 'Marketplace' },
-              { id: 'portfolio', label: `My Claims${walletAddress ? ` (${myClaims.length})` : ''}` },
+              {
+                id: 'portfolio',
+                label: `My Claims${showMyClaimsCount ? ` (${myClaimsBadgeCount})` : ''}`,
+              },
               { id: 'proofs', label: 'Proof & Contracts' },
               { id: 'how-it-works', label: 'How It Works' },
             ] as const
@@ -515,7 +632,10 @@ export function AppDashboard({
             return (
               <button
                 key={item.id}
-                aria-current={active ? 'page' : undefined}
+                role="tab"
+                id={`tab-${item.id}`}
+                aria-selected={active}
+                aria-controls={`panel-${item.id}`}
                 onClick={() => setTab(item.id)}
                 className="min-h-[44px] px-3 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-medium text-center cursor-pointer transition-colors"
                 style={{
@@ -528,45 +648,42 @@ export function AppDashboard({
               </button>
             );
           })}
-        </nav>
+        </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <span
-            className="min-h-[40px] px-3 py-1.5 rounded-full text-xs mono font-semibold inline-flex items-center gap-2"
+            className="min-h-[44px] px-3.5 py-2 rounded-full text-xs mono font-semibold inline-flex items-center gap-2"
             style={{
-              background:
-                tab === 'market' && mode === 'demo'
-                  ? 'var(--accent-soft)'
-                  : rpcError
-                  ? 'var(--amber-soft)'
-                  : 'var(--emerald-soft)',
-              color:
-                tab === 'market' && mode === 'demo'
-                  ? 'var(--accent)'
-                  : rpcError
-                  ? 'var(--amber)'
-                  : 'var(--emerald)',
+              background: isDemoContext
+                ? 'var(--accent-soft)'
+                : rpcError
+                ? 'var(--amber-soft)'
+                : 'var(--emerald-soft)',
+              color: isDemoContext
+                ? 'var(--accent)'
+                : rpcError
+                ? 'var(--amber)'
+                : 'var(--emerald)',
             }}
           >
             <span
               className="w-1.5 h-1.5 rounded-full"
               style={{
-                background:
-                  tab === 'market' && mode === 'demo'
-                    ? 'var(--accent)'
-                    : rpcError
-                    ? 'var(--amber)'
-                    : 'var(--emerald)',
+                background: isDemoContext
+                  ? 'var(--accent)'
+                  : rpcError
+                  ? 'var(--amber)'
+                  : 'var(--emerald)',
               }}
             />
-            {tab === 'market' && mode === 'demo'
+            {isDemoContext
               ? 'DEMO MODE · SIMULATED'
               : rpcError
               ? 'SEPOLIA · RPC STALE'
               : 'SEPOLIA · ON-CHAIN'}
           </span>
 
-          {tab === 'market' && (
+          {(tab === 'market' || tab === 'portfolio') && (
             <div
               className="p-0.5 rounded-full flex text-xs mono"
               style={{ background: 'var(--bg-elev)', border: '1px solid var(--line)' }}
@@ -574,7 +691,7 @@ export function AppDashboard({
               <button
                 aria-pressed={mode === 'sepolia'}
                 onClick={() => setMode('sepolia')}
-                className="min-h-[40px] px-3 py-1 rounded-full cursor-pointer transition-all"
+                className="min-h-[44px] px-3.5 py-1.5 rounded-full cursor-pointer transition-all"
                 style={{
                   background: mode === 'sepolia' ? 'var(--pill-bg)' : 'transparent',
                   color: mode === 'sepolia' ? 'var(--pill-ink)' : 'var(--muted)',
@@ -586,7 +703,7 @@ export function AppDashboard({
               <button
                 aria-pressed={mode === 'demo'}
                 onClick={() => setMode('demo')}
-                className="min-h-[40px] px-3 py-1 rounded-full cursor-pointer transition-all"
+                className="min-h-[44px] px-3.5 py-1.5 rounded-full cursor-pointer transition-all"
                 style={{
                   background: mode === 'demo' ? 'var(--pill-bg)' : 'transparent',
                   color: mode === 'demo' ? 'var(--pill-ink)' : 'var(--muted)',
@@ -600,7 +717,7 @@ export function AppDashboard({
 
           <button
             onClick={onRefresh}
-            className="min-h-[40px] px-3 py-1.5 rounded-full text-xs mono cursor-pointer"
+            className="min-h-[44px] px-3.5 py-2 rounded-full text-xs mono cursor-pointer"
             style={{ background: 'var(--bg-elev)', border: '1px solid var(--line)', color: 'var(--ink-2)' }}
           >
             {loadingSnapshot ? 'Syncing...' : '↻ Sync'}
@@ -610,7 +727,7 @@ export function AppDashboard({
             <button
               aria-expanded={createOpen}
               onClick={() => setCreateOpen((o) => !o)}
-              className="min-h-[40px] px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
+              className="min-h-[44px] px-3.5 py-2 rounded-full text-xs font-semibold cursor-pointer"
               style={{
                 background: createOpen ? 'var(--pill-bg)' : 'var(--accent-soft)',
                 color: createOpen ? 'var(--pill-ink)' : 'var(--accent)',
@@ -624,10 +741,7 @@ export function AppDashboard({
       </div>
 
       {tab === 'market' && createOpen && (
-        <form
-          onSubmit={handleCreateBidPod}
-          className="card-soft p-5 sm:p-6 space-y-4"
-        >
+        <form onSubmit={handleCreateBidPod} className="card-soft p-5 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-semibold font-display">
@@ -639,35 +753,44 @@ export function AppDashboard({
                   : 'Deploy an isolated EIP-1167 BidPod clone, submit a CCA bid, and mint an ERC-721 claim.'}
               </p>
             </div>
-            <span className="text-xs mono" style={{ color: mode === 'demo' ? 'var(--amber)' : 'var(--emerald)' }}>
+            <span
+              className="text-xs mono"
+              style={{ color: mode === 'demo' ? 'var(--amber)' : 'var(--emerald)' }}
+            >
               {mode === 'demo' ? 'LOCAL SIMULATION' : 'createPodAndBid()'}
             </span>
           </div>
 
           {mode === 'sepolia' && isDefaultAuctionEnded && (
             <div
+              role="status"
               className="p-3 rounded-xl text-xs mono"
               style={{ background: 'var(--amber-soft)', color: 'var(--amber)' }}
             >
               Sepolia Auction #1 ({shortAddr(CONTRACTS.auction)}) ended at block #
-              {snapshot?.endBlock.toLocaleString()}. Paste an open Sepolia Uniswap CCA v2.1.0
-              auction address below, or switch to Demo mode to test gas-free.
+              {snapshot ? snapshot.endBlock.toLocaleString() : '12,267,490'}. Paste an open Sepolia
+              Uniswap CCA v2.1.0 auction address below, or switch to Demo mode to test gas-free.
             </div>
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs mono">
-            <label className="space-y-1.5 sm:col-span-2">
-              <span style={{ color: 'var(--muted)' }}>CCA Auction Address (Sepolia)</span>
-              <input
-                type="text"
-                value={createAuction}
-                onChange={(e) => setCreateAuction(e.target.value)}
-                disabled={mode === 'demo'}
-                className="w-full min-h-[44px] px-3 py-2 rounded-xl disabled:opacity-60"
-                style={{ background: 'var(--bg-elev)', border: '1px solid var(--line-hi)', color: 'var(--ink)' }}
-              />
-            </label>
-            <label className="space-y-1.5">
+            {mode === 'sepolia' && (
+              <label className="space-y-1.5 sm:col-span-2">
+                <span style={{ color: 'var(--muted)' }}>CCA Auction Address (Sepolia)</span>
+                <input
+                  type="text"
+                  value={createAuction}
+                  onChange={(e) => setCreateAuction(e.target.value)}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl"
+                  style={{
+                    background: 'var(--bg-elev)',
+                    border: '1px solid var(--line-hi)',
+                    color: 'var(--ink)',
+                  }}
+                />
+              </label>
+            )}
+            <label className={`space-y-1.5 ${mode === 'demo' ? 'sm:col-span-3' : ''}`}>
               <span style={{ color: 'var(--muted)' }}>Bid Amount (ETH)</span>
               <input
                 type="number"
@@ -676,7 +799,11 @@ export function AppDashboard({
                 value={createAmountEth}
                 onChange={(e) => setCreateAmountEth(e.target.value)}
                 className="w-full min-h-[44px] px-3 py-2 rounded-xl"
-                style={{ background: 'var(--bg-elev)', border: '1px solid var(--line-hi)', color: 'var(--ink)' }}
+                style={{
+                  background: 'var(--bg-elev)',
+                  border: '1px solid var(--line-hi)',
+                  color: 'var(--ink)',
+                }}
               />
             </label>
             {mode === 'sepolia' && (
@@ -687,7 +814,11 @@ export function AppDashboard({
                   value={createMaxPriceQ96}
                   onChange={(e) => setCreateMaxPriceQ96(e.target.value)}
                   className="w-full min-h-[44px] px-3 py-2 rounded-xl"
-                  style={{ background: 'var(--bg-elev)', border: '1px solid var(--line-hi)', color: 'var(--ink)' }}
+                  style={{
+                    background: 'var(--bg-elev)',
+                    border: '1px solid var(--line-hi)',
+                    color: 'var(--ink)',
+                  }}
                 />
               </label>
             )}
@@ -698,12 +829,12 @@ export function AppDashboard({
               type="submit"
               disabled={creatingBid || (mode === 'sepolia' && (wrongNetwork || isDefaultAuctionEnded))}
               className="min-h-[44px] px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer disabled:opacity-50"
-              style={{ background: 'var(--accent)', color: '#fff' }}
+              style={{ background: 'var(--accent-btn)', color: '#fff' }}
             >
               {creatingBid
                 ? mode === 'demo'
                   ? 'Simulating...'
-                  : 'Waiting Signature...'
+                  : 'Checking Auction...'
                 : mode === 'demo'
                 ? 'Simulate Create BidPod'
                 : 'Submit Wrapped Bid on Sepolia'}
@@ -720,11 +851,15 @@ export function AppDashboard({
         </form>
       )}
 
-      {/* TAB 1: MARKETPLACE (Product-First Order: Listings -> Portfolio Summary -> Recent Activity) */}
+      {/* TAB 1: MARKETPLACE */}
       {tab === 'market' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div
+          role="tabpanel"
+          id="panel-market"
+          aria-labelledby="tab-market"
+          className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
+        >
           <div className="lg:col-span-8 space-y-6">
-            {/* 1. MARKETPLACE LISTINGS FIRST */}
             {mode === 'sepolia' ? (
               activeListings.length === 0 ? (
                 <section className="card-soft p-6 sm:p-7 space-y-4">
@@ -747,7 +882,7 @@ export function AppDashboard({
                     <button
                       onClick={() => setMode('demo')}
                       className="min-h-[44px] px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer"
-                      style={{ background: 'var(--accent)', color: '#fff' }}
+                      style={{ background: 'var(--accent-btn)', color: '#fff' }}
                     >
                       Try Interactive Demo →
                     </button>
@@ -809,7 +944,7 @@ export function AppDashboard({
                             )
                           }
                           className="min-h-[44px] w-full py-2.5 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50"
-                          style={{ background: 'var(--accent)', color: '#fff' }}
+                          style={{ background: 'var(--accent-btn)', color: '#fff' }}
                         >
                           {busyPodId === c.tokenId
                             ? 'Waiting Signature...'
@@ -832,12 +967,25 @@ export function AppDashboard({
                       Interactive Demo Marketplace
                     </h1>
                     <p className="text-xs" style={{ color: 'var(--muted)' }}>
-                      Simulated claims · No wallet or gas required
+                      Simulated claims saved in this browser session · No wallet or gas required
                     </p>
                   </div>
-                  <span className="text-xs mono" style={{ color: 'var(--accent)' }}>
-                    {remainingDemoPods} open in demo
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs mono" style={{ color: 'var(--accent)' }}>
+                      {remainingDemoPods} open
+                    </span>
+                    <button
+                      onClick={handleResetDemo}
+                      className="min-h-[44px] px-3 py-1.5 rounded-xl text-xs mono cursor-pointer"
+                      style={{
+                        background: 'var(--bg-elev)',
+                        border: '1px solid var(--line)',
+                        color: 'var(--ink-2)',
+                      }}
+                    >
+                      Reset Demo
+                    </button>
+                  </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {demoPods.map((p) => (
@@ -884,7 +1032,7 @@ export function AppDashboard({
                         onClick={() => handleDemoAction(p)}
                         className="min-h-[44px] w-full py-2.5 rounded-xl text-xs font-semibold cursor-pointer flex items-center justify-center gap-2 transition-all disabled:opacity-60"
                         style={{
-                          background: p.done ? 'var(--emerald-soft)' : 'var(--accent)',
+                          background: p.done ? 'var(--emerald-soft)' : 'var(--accent-btn)',
                           color: p.done ? 'var(--emerald)' : '#fff',
                         }}
                       >
@@ -902,10 +1050,14 @@ export function AppDashboard({
               </section>
             )}
 
-            {/* 2. PORTFOLIO SUMMARY (Flat surface with dividers — reduced card nesting) */}
             <section className="card-soft p-5">
-              <div className="flex items-center justify-between pb-3 border-b" style={{ borderColor: 'var(--line)' }}>
-                <h2 className="text-sm font-semibold font-display">Portfolio &amp; Protocol Summary</h2>
+              <div
+                className="flex items-center justify-between pb-3 border-b"
+                style={{ borderColor: 'var(--line)' }}
+              >
+                <h2 className="text-sm font-semibold font-display">
+                  Portfolio &amp; Protocol Summary
+                </h2>
                 {lastSyncedAt && !rpcError && (
                   <span className="text-xs mono" style={{ color: 'var(--muted)' }}>
                     Synced {lastSyncedAt}
@@ -927,10 +1079,14 @@ export function AppDashboard({
                 </div>
                 <div>
                   <div className="text-xs" style={{ color: 'var(--muted)' }}>
-                    Your Active Claims
+                    {mode === 'demo' ? 'Your Demo Claims' : 'Your Active Claims'}
                   </div>
                   <div className="text-lg font-semibold mono mt-1">
-                    {walletAddress ? `${myClaims.length} Owned` : 'Not Connected'}
+                    {mode === 'demo'
+                      ? `${demoOwnedPods.length} Owned`
+                      : walletAddress
+                      ? `${myClaims.length} Owned`
+                      : 'Not Connected'}
                   </div>
                 </div>
                 <div>
@@ -959,7 +1115,6 @@ export function AppDashboard({
               </div>
             </section>
 
-            {/* 3. MINIMAL RECENT ACTIVITY TIMELINE (Sepolia vs Demo clearly separated) */}
             <section className="card-soft p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold font-display">Recent Activity</h2>
@@ -976,10 +1131,10 @@ export function AppDashboard({
                 {activityFeed.map((ev) => (
                   <div
                     key={ev.id}
-                    className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs mono"
+                    className="py-1.5 flex flex-wrap items-center justify-between gap-3 text-xs mono"
                     style={{ borderColor: 'var(--line)' }}
                   >
-                    <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex items-center gap-3 min-w-0 py-1.5">
                       <span
                         className="px-2 py-0.5 rounded-md font-semibold shrink-0"
                         style={{
@@ -1005,20 +1160,26 @@ export function AppDashboard({
                         · {ev.actor}
                       </span>
                     </div>
-                    <div className="flex items-center gap-3 shrink-0">
+                    <div className="flex items-center gap-2 shrink-0">
                       <span style={{ color: 'var(--muted)' }}>{ev.block}</span>
                       {ev.source === 'sepolia' && ev.txHash ? (
                         <a
                           href={`${ETHERSCAN_BASE}/tx/${ev.txHash}`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="underline"
+                          aria-label={`View ${ev.action} ${ev.podLabel} transaction at block ${ev.block} on Sepolia Etherscan`}
+                          className="min-h-[44px] inline-flex items-center px-2 underline"
                           style={{ color: 'var(--emerald)' }}
                         >
                           Sepolia ↗
                         </a>
                       ) : (
-                        <span style={{ color: 'var(--amber)' }}>DEMO · NO TX</span>
+                        <span
+                          className="min-h-[44px] inline-flex items-center px-2"
+                          style={{ color: 'var(--amber)' }}
+                        >
+                          DEMO · NO TX
+                        </span>
                       )}
                     </div>
                   </div>
@@ -1027,7 +1188,6 @@ export function AppDashboard({
             </section>
           </div>
 
-          {/* RIGHT COLUMN: EXECUTION RECEIPT + QUICK LINKS */}
           <aside className="lg:col-span-4 space-y-4">
             <div className="card-soft p-5 space-y-4">
               <div className="flex items-center justify-between">
@@ -1080,7 +1240,8 @@ export function AppDashboard({
                       href={`${ETHERSCAN_BASE}/tx/${receipt.txHash}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-[11px] underline"
+                      aria-label={`View receipt transaction ${shortAddr(receipt.txHash)} on Sepolia Etherscan`}
+                      className="min-h-[44px] inline-flex items-center text-[11px] underline"
                       style={{ color: 'var(--emerald)' }}
                     >
                       TX {shortAddr(receipt.txHash)} ↗
@@ -1106,14 +1267,22 @@ export function AppDashboard({
                 <button
                   onClick={() => setTab('proofs')}
                   className="min-h-[44px] px-3 py-2 rounded-xl text-xs mono cursor-pointer"
-                  style={{ background: 'var(--bg-elev)', border: '1px solid var(--line)', color: 'var(--ink-2)' }}
+                  style={{
+                    background: 'var(--bg-elev)',
+                    border: '1px solid var(--line)',
+                    color: 'var(--ink-2)',
+                  }}
                 >
                   Sepolia Proofs
                 </button>
                 <button
                   onClick={() => setTab('how-it-works')}
                   className="min-h-[44px] px-3 py-2 rounded-xl text-xs mono cursor-pointer"
-                  style={{ background: 'var(--bg-elev)', border: '1px solid var(--line)', color: 'var(--ink-2)' }}
+                  style={{
+                    background: 'var(--bg-elev)',
+                    border: '1px solid var(--line)',
+                    color: 'var(--ink-2)',
+                  }}
                 >
                   How It Works
                 </button>
@@ -1123,12 +1292,109 @@ export function AppDashboard({
         </div>
       )}
 
-      {/* TAB 2: MY CLAIMS (P2 #1 & #2 Portfolio + Pending Settlement / Refund Attention States) */}
+      {/* TAB 2: MY CLAIMS (Consistent Demo Ownership + Live Sepolia Ownership) */}
       {tab === 'portfolio' && (
-        <section className="space-y-5">
-          {!walletAddress ? (
+        <section
+          role="tabpanel"
+          id="panel-portfolio"
+          aria-labelledby="tab-portfolio"
+          className="space-y-5"
+        >
+          {mode === 'demo' ? (
+            demoOwnedPods.length === 0 ? (
+              <div className="card-soft p-7 max-w-2xl space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h1 className="text-lg font-semibold font-display">No simulated claims owned yet</h1>
+                  <span className="text-xs mono" style={{ color: 'var(--amber)' }}>
+                    DEMO MODE · SIMULATED
+                  </span>
+                </div>
+                <p className="text-sm leading-relaxed" style={{ color: 'var(--ink-2)' }}>
+                  Buy a Demo BidPod or click <strong>+ Create BidPod</strong> in the Demo
+                  Marketplace to see your simulated claims tracked here.
+                </p>
+                <button
+                  onClick={() => setTab('market')}
+                  className="min-h-[44px] px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer"
+                  style={{ background: 'var(--accent-btn)', color: '#fff' }}
+                >
+                  Browse Demo Marketplace →
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h1 className="text-lg font-semibold font-display">
+                      My Simulated Claims ({demoOwnedPods.length})
+                    </h1>
+                    <p className="text-xs" style={{ color: 'var(--muted)' }}>
+                      Local browser session portfolio · Saved across page refresh
+                    </p>
+                  </div>
+                  <button
+                    onClick={handleResetDemo}
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs mono cursor-pointer"
+                    style={{
+                      background: 'var(--bg-elev)',
+                      border: '1px solid var(--line)',
+                      color: 'var(--ink-2)',
+                    }}
+                  >
+                    Reset Demo
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {demoOwnedPods.map((p) => (
+                    <div key={p.id} className="card-soft p-5 space-y-4">
+                      <div className="flex items-start justify-between">
+                        <div>
+                          <div className="text-xs mono" style={{ color: 'var(--muted)' }}>
+                            Simulated Claim #0{p.id}
+                          </div>
+                          <div className="text-base font-semibold font-display mt-0.5">
+                            {p.title}
+                          </div>
+                        </div>
+                        <span
+                          className="hanko"
+                          style={{ borderColor: 'var(--emerald)', color: 'var(--emerald)' }}
+                        >
+                          済 · DEMO OWNED
+                        </span>
+                      </div>
+                      <div
+                        className="grid grid-cols-2 gap-3 py-3 border-y text-xs mono"
+                        style={{ borderColor: 'var(--line)' }}
+                      >
+                        <div>
+                          <div style={{ color: 'var(--muted)' }}>Locked Bid</div>
+                          <div className="font-semibold mt-0.5">{p.locked}</div>
+                        </div>
+                        <div>
+                          <div style={{ color: 'var(--muted)' }}>Entry Cost</div>
+                          <div className="font-semibold mt-0.5">
+                            {p.ask === '—' ? p.locked : p.ask}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => handleDemoAction({ ...p, fn: 'finalize', action: 'Simulate Finalize' })}
+                        className="min-h-[44px] w-full py-2.5 rounded-xl text-xs font-semibold cursor-pointer"
+                        style={{ background: 'var(--accent-btn)', color: '#fff' }}
+                      >
+                        Simulate Finalize &amp; Sweep
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )
+          ) : !walletAddress ? (
             <div className="card-soft p-7 text-center max-w-xl mx-auto space-y-4">
-              <h1 className="text-xl font-semibold font-display">Connect wallet to view your claims</h1>
+              <h1 className="text-xl font-semibold font-display">
+                Connect wallet to view your Sepolia claims
+              </h1>
               <p className="text-sm leading-relaxed" style={{ color: 'var(--ink-2)' }}>
                 Inspect ERC-721 BidPod claims owned by your address, list active bids before
                 clearing, or finalize settled claims to sweep tokens and refunds.
@@ -1136,7 +1402,7 @@ export function AppDashboard({
               <button
                 onClick={onRequireWallet}
                 className="min-h-[44px] px-6 py-2.5 rounded-full text-xs sm:text-sm font-semibold cursor-pointer"
-                style={{ background: 'var(--accent)', color: '#fff' }}
+                style={{ background: 'var(--accent-btn)', color: '#fff' }}
               >
                 Connect Wallet
               </button>
@@ -1144,15 +1410,17 @@ export function AppDashboard({
           ) : myClaims.length === 0 ? (
             <div className="card-soft p-7 max-w-2xl space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h1 className="text-lg font-semibold font-display">No active claims for {shortAddr(walletAddress)}</h1>
+                <h1 className="text-lg font-semibold font-display">
+                  No active claims for {shortAddr(walletAddress)}
+                </h1>
                 <span className="text-xs mono" style={{ color: 'var(--emerald)' }}>
                   0 pending settlement
                 </span>
               </div>
               <p className="text-sm leading-relaxed" style={{ color: 'var(--ink-2)' }}>
                 This wallet does not currently hold any active or awaiting-claim ERC-721 BidPods on
-                Sepolia. Browse the marketplace or test the Interactive Demo to see how listing and
-                finalization work.
+                Sepolia. Browse the marketplace or switch to Demo mode to test ownership and
+                settlement without gas.
               </p>
               <button
                 onClick={() => {
@@ -1160,7 +1428,7 @@ export function AppDashboard({
                   setMode('demo');
                 }}
                 className="min-h-[44px] px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer"
-                style={{ background: 'var(--accent)', color: '#fff' }}
+                style={{ background: 'var(--accent-btn)', color: '#fff' }}
               >
                 Explore Interactive Demo →
               </button>
@@ -1201,7 +1469,7 @@ export function AppDashboard({
                       handleLiveWrite(c.tokenId, c.state === 2 ? 'finalize' : 'list', c.askPriceWei)
                     }
                     className="min-h-[44px] w-full py-2.5 rounded-xl text-xs font-semibold cursor-pointer"
-                    style={{ background: 'var(--accent)', color: '#fff' }}
+                    style={{ background: 'var(--accent-btn)', color: '#fff' }}
                   >
                     {c.state === 2 ? 'Finalize & Sweep' : 'List Claim (0.0005 ETH)'}
                   </button>
@@ -1212,9 +1480,14 @@ export function AppDashboard({
         </section>
       )}
 
-      {/* TAB 3: PROOF & CONTRACTS (Sepolia Proofs, Contracts, Settled Pods Archive) */}
+      {/* TAB 3: PROOF & CONTRACTS */}
       {tab === 'proofs' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div
+          role="tabpanel"
+          id="panel-proofs"
+          aria-labelledby="tab-proofs"
+          className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
+        >
           <section className="lg:col-span-7 card-soft p-5 space-y-4">
             <div className="flex items-center justify-between">
               <div>
@@ -1225,7 +1498,10 @@ export function AppDashboard({
                   End-to-end mid-auction trade and permissionless settlement on Ethereum Sepolia
                 </p>
               </div>
-              <span className="hanko" style={{ borderColor: 'var(--emerald)', color: 'var(--emerald)' }}>
+              <span
+                className="hanko"
+                style={{ borderColor: 'var(--emerald)', color: 'var(--emerald)' }}
+              >
                 済 · SETTLED
               </span>
             </div>
@@ -1261,7 +1537,7 @@ export function AppDashboard({
                 ].map((item) => (
                   <div
                     key={item.name}
-                    className="py-2.5 flex items-center justify-between gap-2"
+                    className="py-1 flex items-center justify-between gap-2"
                     style={{ borderColor: 'var(--line)' }}
                   >
                     <span style={{ color: 'var(--muted)' }}>{item.name}</span>
@@ -1269,7 +1545,8 @@ export function AppDashboard({
                       href={`${ETHERSCAN_BASE}/address/${item.addr}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="underline"
+                      aria-label={`Inspect ${item.name} contract ${shortAddr(item.addr)} on Sepolia Etherscan`}
+                      className="min-h-[44px] inline-flex items-center underline"
                       style={{ color: 'var(--ink)' }}
                     >
                       {shortAddr(item.addr)} ↗
@@ -1291,7 +1568,7 @@ export function AppDashboard({
                   {historicalPods.map((c) => (
                     <div
                       key={c.tokenId}
-                      className="py-3 flex items-center justify-between gap-2"
+                      className="py-2 flex items-center justify-between gap-2"
                       style={{ borderColor: 'var(--line)' }}
                     >
                       <div>
@@ -1302,6 +1579,7 @@ export function AppDashboard({
                         href={`${ETHERSCAN_BASE}/address/${c.pod}`}
                         target="_blank"
                         rel="noopener noreferrer"
+                        aria-label={`Inspect settled BidPod-0${c.tokenId} contract ${shortAddr(c.pod)} on Sepolia Etherscan`}
                         className="min-h-[44px] inline-flex items-center underline"
                         style={{ color: 'var(--emerald)' }}
                       >
@@ -1316,10 +1594,14 @@ export function AppDashboard({
         </div>
       )}
 
-      {/* TAB 4: HOW IT WORKS (Lifecycle Simulator, Deterministic Agent Pipeline & Buyer Policy) */}
+      {/* TAB 4: HOW IT WORKS */}
       {tab === 'how-it-works' && (
-        <div className="space-y-5">
-          {/* Lifecycle Simulator */}
+        <div
+          role="tabpanel"
+          id="panel-how-it-works"
+          aria-labelledby="tab-how-it-works"
+          className="space-y-5"
+        >
           <section className="card-soft p-5 sm:p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -1353,7 +1635,10 @@ export function AppDashboard({
               className="w-full accent-[#F03852] cursor-pointer"
             />
 
-            <div className="grid grid-cols-3 gap-4 pt-2 border-t text-xs mono" style={{ borderColor: 'var(--line)' }}>
+            <div
+              className="grid grid-cols-3 gap-4 pt-2 border-t text-xs mono"
+              style={{ borderColor: 'var(--line)' }}
+            >
               <div>
                 <div style={{ color: 'var(--muted)' }}>Phase</div>
                 <div className="text-sm font-semibold mt-0.5">{phaseMeta.phase}</div>
@@ -1369,7 +1654,6 @@ export function AppDashboard({
             </div>
           </section>
 
-          {/* Deterministic Agent Pipeline */}
           <section className="card-soft p-5 sm:p-6 flex flex-col sm:flex-row items-center justify-between gap-5">
             <div className="space-y-1 text-center sm:text-left">
               <div className="text-xs mono" style={{ color: 'var(--muted)' }}>
@@ -1383,7 +1667,14 @@ export function AppDashboard({
                   label: 'Monitoring',
                   svg: (
                     <svg width="34" height="34" viewBox="0 0 48 48" fill="none" aria-hidden="true">
-                      <circle cx="24" cy="24" r="14" stroke="currentColor" strokeWidth="1.3" strokeDasharray="4 4" />
+                      <circle
+                        cx="24"
+                        cy="24"
+                        r="14"
+                        stroke="currentColor"
+                        strokeWidth="1.3"
+                        strokeDasharray="4 4"
+                      />
                       <g className="orbit-anim">
                         <circle cx="24" cy="10" r="2.8" fill="var(--accent)" />
                       </g>
@@ -1394,8 +1685,17 @@ export function AppDashboard({
                   label: 'Cap Check',
                   svg: (
                     <svg width="36" height="36" viewBox="0 0 48 48" fill="none" aria-hidden="true">
-                      <polygon points="24,8 38,16 38,32 24,40 10,32 10,16" stroke="currentColor" strokeWidth="1.5" />
-                      <path d="M24 8v16m0 0l14-8m-14 8L10 16m14 8v16" stroke="currentColor" strokeWidth="1.1" strokeDasharray="3 3" />
+                      <polygon
+                        points="24,8 38,16 38,32 24,40 10,32 10,16"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                      />
+                      <path
+                        d="M24 8v16m0 0l14-8m-14 8L10 16m14 8v16"
+                        stroke="currentColor"
+                        strokeWidth="1.1"
+                        strokeDasharray="3 3"
+                      />
                     </svg>
                   ),
                 },
@@ -1430,7 +1730,6 @@ export function AppDashboard({
             </div>
           </section>
 
-          {/* Local Buyer Policy Simulator */}
           <section className="card-soft p-5 sm:p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>

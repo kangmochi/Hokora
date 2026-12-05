@@ -199,7 +199,7 @@ export function LandingPage({ snapshot, rpcError, onLaunchApp }: LandingPageProp
             <button
               onClick={onLaunchApp}
               className="min-h-[48px] px-7 py-3 rounded-full text-sm font-semibold cursor-pointer transition-opacity hover:opacity-90"
-              style={{ background: 'var(--accent)', color: '#fff' }}
+              style={{ background: 'var(--accent-btn)', color: '#fff' }}
             >
               Launch App →
             </button>

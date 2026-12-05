@@ -27,7 +27,23 @@ function readRoute(): RouteView {
 
 export function App() {
   const [route, setRoute] = useState<RouteView>(readRoute);
-  const [theme, setTheme] = useState<'night' | 'day'>('night');
+  const [theme, setTheme] = useState<'night' | 'day'>(() => {
+    try {
+      const saved = window.localStorage.getItem('hokora:theme');
+      if (saved === 'day' || saved === 'night') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'night';
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('hokora:theme', theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
   const [snapshot, setSnapshot] = useState<LiveProtocolSnapshot | null>(null);
   const [loadingSnapshot, setLoadingSnapshot] = useState(false);
   const [rpcError, setRpcError] = useState<string | null>(null);
@@ -290,7 +306,7 @@ export function App() {
             <button
               onClick={() => navigate('app')}
               className="min-h-[44px] px-5 py-2.5 rounded-full text-xs font-semibold cursor-pointer"
-              style={{ background: 'var(--accent)', color: '#fff' }}
+              style={{ background: 'var(--accent-btn)', color: '#fff' }}
             >
               Open Dashboard →
             </button>
