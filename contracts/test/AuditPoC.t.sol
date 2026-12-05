@@ -304,10 +304,8 @@ contract AuditPoCTest is Test {
 
     // ================================================================ X1 — no-return token locks settlement
 
-    /// @notice CCA delivers tokens with solmate/solady-style safe transfer (accepts no return value),
-    ///         but BidPod.finalize requires `transfer` to return bool. Settlement reverts forever;
-    ///         the pod has no other exit, so tokens AND refund are locked.
-    function test_X1_noReturnToken_locksPodForever() public {
+    /// @notice A no-return ERC20 must settle instead of locking tokens and refund in the pod.
+    function test_X1_noReturnToken_settlesSuccessfully() public {
         NoReturnToken nrt = new NoReturnToken();
         auction = new MockCCA(address(nrt), address(0), uint64(block.number), uint64(block.number) + DURATION, uint64(block.number) + DURATION + CLAIM_OFFSET);
         nrt.mint(address(auction), 1_000_000e18);
@@ -320,16 +318,14 @@ contract AuditPoCTest is Test {
         registry.exit(tokenId, 0, 0);
         _openClaims();
 
-        vm.expectRevert();
-        registry.finalize(tokenId);
-
-        auction.claimTokens(bidId); // the CCA can deliver the token to the pod
-        assertEq(nrt.balanceOf(pod), 500e18, "tokens sit in pod");
-        vm.expectRevert();
-        registry.finalize(tokenId);
-        assertEq(pod.balance, 4 ether, "refund also stuck");
-        assertEq(nrt.balanceOf(seller), 0);
-        assertEq(uint256(_state(tokenId)), uint256(CCABidRegistry.ClaimState.ExitedAwaitingClaim));
+        (uint256 tokensOut, uint256 currencyOut) = registry.finalize(tokenId);
+        assertEq(tokensOut, 500e18);
+        assertEq(currencyOut, 4 ether);
+        assertEq(nrt.balanceOf(seller), 500e18, "holder received no-return tokens");
+        assertEq(nrt.balanceOf(pod), 0, "pod emptied");
+        assertEq(pod.balance, 0, "refund swept");
+        assertEq(seller.balance, 4 ether);
+        assertEq(uint256(_state(tokenId)), uint256(CCABidRegistry.ClaimState.Settled));
     }
 }
 

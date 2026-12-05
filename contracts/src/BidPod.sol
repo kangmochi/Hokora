@@ -2,6 +2,7 @@
 pragma solidity 0.8.26;
 
 import {ICCA, IERC20Minimal} from "./interfaces/ICCA.sol";
+import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
 
 /// @title BidPod
 /// @notice Escrow + CCA interaction for exactly one bid. Deployed as an EIP-1167 minimal proxy by
@@ -23,7 +24,6 @@ contract BidPod {
     error FinalizeTooEarly();
     error BidAlreadyWithdrawn();
     error NothingToSweep();
-    error TransferFailed();
 
     /// @notice The registry that owns this pod's lifecycle.
     address public registry;
@@ -152,19 +152,18 @@ contract BidPod {
         address tokenAddr = c.token();
         tokensOut = IERC20Minimal(tokenAddr).balanceOf(address(this));
         if (tokensOut > 0) {
-            if (!IERC20Minimal(tokenAddr).transfer(holder, tokensOut)) revert TransferFailed();
+            SafeTransferLib.safeTransfer(tokenAddr, holder, tokensOut);
         }
 
         if (address(currency) == address(0)) {
             currencyOut = address(this).balance;
             if (currencyOut > 0) {
-                (bool ok,) = payable(holder).call{value: currencyOut}("");
-                if (!ok) revert TransferFailed();
+                SafeTransferLib.safeTransferETH(holder, currencyOut);
             }
         } else {
             currencyOut = currency.balanceOf(address(this));
             if (currencyOut > 0) {
-                if (!currency.transfer(holder, currencyOut)) revert TransferFailed();
+                SafeTransferLib.safeTransfer(address(currency), holder, currencyOut);
             }
         }
 

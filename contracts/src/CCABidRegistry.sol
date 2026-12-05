@@ -2,8 +2,9 @@
 pragma solidity 0.8.26;
 
 import {ERC721Minimal} from "./ERC721Minimal.sol";
-import {ICCA, IERC20Minimal} from "./interfaces/ICCA.sol";
+import {ICCA} from "./interfaces/ICCA.sol";
 import {BidPod} from "./BidPod.sol";
+import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
 
 /// @title CCABidRegistry
 /// @notice Single ERC-721 collection + marketplace entrypoint for claims on locked CCA bids.
@@ -50,7 +51,6 @@ contract CCABidRegistry is ERC721Minimal {
     error NothingToDo();
     error AuctionGraduated();
     error SettlementTooEarly();
-    error TransferFailed();
     error CloneFailed();
     error Reentrancy();
     error OnlyOwner();
@@ -132,8 +132,8 @@ contract CCABidRegistry is ERC721Minimal {
 
         if (CURRENCY == address(0)) {
             BidPod(payable(pod)).depositNative{value: amount}();
-        } else if (!IERC20Minimal(CURRENCY).transferFrom(msg.sender, pod, amount)) {
-            revert TransferFailed();
+        } else {
+            SafeTransferLib.safeTransferFrom(CURRENCY, msg.sender, pod, amount);
         }
 
         bidId = BidPod(payable(pod)).submitWrappedBid(maxPriceQ96, amount, hookData);
@@ -189,7 +189,7 @@ contract CCABidRegistry is ERC721Minimal {
             if (msg.value != price) revert IncorrectPayment();
         } else {
             if (msg.value != 0) revert WrongCurrency();
-            if (!IERC20Minimal(CURRENCY).transferFrom(msg.sender, seller, price)) revert TransferFailed();
+            SafeTransferLib.safeTransferFrom(CURRENCY, msg.sender, seller, price);
         }
 
         // effects before the NFT transfer (which may call the receiver hook)
@@ -199,8 +199,7 @@ contract CCABidRegistry is ERC721Minimal {
         _transfer(seller, msg.sender, tokenId);
 
         if (CURRENCY == address(0)) {
-            (bool ok,) = payable(seller).call{value: price}("");
-            if (!ok) revert TransferFailed();
+            SafeTransferLib.safeTransferETH(seller, price);
         }
 
         emit ClaimPurchased(tokenId, seller, msg.sender, price);
