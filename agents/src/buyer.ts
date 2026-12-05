@@ -4,6 +4,7 @@
 // replacement for the GuardController spend limit and is enforced BEFORE any transaction is sent.
 //
 // Usage: node src/buyer.ts <registry> <maxAskPriceWei> <budgetWei> [maxTokenId]
+import { zeroAddress } from 'viem';
 import {
   wallet, REGISTRY_ABI, POD_ABI, CCA_ABI, publicClient, getClaim, getBid,
   log, eth, formatEther, type Address,
@@ -22,6 +23,10 @@ const budget = BigInt(budgetArg ?? '1000000000000000'); // 0.001 ETH overall
 const maxTokenId = BigInt(maxIdArg ?? '20');
 
 const { account, client } = wallet('BUYER_PRIVATE_KEY');
+const currency = await publicClient.readContract({
+  address: registry, abi: REGISTRY_ABI, functionName: 'CURRENCY',
+});
+if (currency !== zeroAddress) throw new Error('buyer agent supports native ETH registries only');
 log('buyer', `account ${account.address}`, { maxAsk: eth(maxAskPrice), budget: eth(budget) });
 
 let spent = 0n;
@@ -35,6 +40,10 @@ for (let tokenId = 1n; tokenId <= maxTokenId; tokenId++) {
   }
 
   if (!claim.listed || claim.state !== 1) continue;
+  if (claim.seller.toLowerCase() === account.address.toLowerCase()) {
+    log('buyer', `skip token ${tokenId}: self-purchase`);
+    continue;
+  }
   log('buyer', `listing found`, { tokenId: tokenId.toString(), ask: formatEther(claim.askPrice) });
 
   // policy checks, in the order the contract enforces them, but locally and before signing
@@ -68,7 +77,7 @@ for (let tokenId = 1n; tokenId <= maxTokenId; tokenId++) {
       publicClient.getBlockNumber(),
     ]);
     rejection = validateClaimBid({
-      pod: claim.pod, cca, allowed, bid, podExited, startBlock, endBlock, currentBlock,
+      pod: claim.pod, cca, allowed, askPrice: claim.askPrice, bid, podExited, startBlock, endBlock, currentBlock,
     });
   } catch (e) {
     const msg = (e as { shortMessage?: string }).shortMessage ?? String(e);
@@ -84,7 +93,7 @@ for (let tokenId = 1n; tokenId <= maxTokenId; tokenId++) {
   try {
     const hash = await client.writeContract({
       address: registry, abi: REGISTRY_ABI, functionName: 'buyBidClaim',
-      args: [tokenId, maxAskPrice], value: claim.askPrice,
+      args: [tokenId, claim.askPrice], value: claim.askPrice,
     });
     const rc = await publicClient.waitForTransactionReceipt({ hash });
     log('buyer', `purchased claim ${tokenId} for ${eth(claim.askPrice)}`, { tx: hash, status: rc.status });

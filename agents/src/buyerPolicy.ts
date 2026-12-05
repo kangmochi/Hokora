@@ -7,6 +7,7 @@ export type ClaimBidInput = {
   pod: Address;
   cca: Address;
   allowed: boolean;
+  askPrice: bigint;
   bid: {
     owner: Address;
     amountQ96: bigint;
@@ -29,6 +30,7 @@ export function validateClaimBid(input: ClaimBidInput): string | null {
   if (amount === 0n || amount > MAX_UINT128 || (input.bid.amountQ96 & Q96_MASK) !== 0n) {
     return 'invalid bid amount';
   }
+  if (input.askPrice > amount) return 'ask exceeds bid amount';
   if (input.bid.maxPrice === 0n) return 'invalid max price';
   if (input.bid.exitedBlock !== 0n) return 'bid already exited';
   if (input.podExited) return 'pod already exited';

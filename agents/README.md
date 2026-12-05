@@ -35,7 +35,8 @@ npx tsx src/e2e.ts        <auction> <registry> [out.json]
   whose `clearingPriceQ96 < bid.maxPrice`; `outbidBlock` is the first one where it is not.
 - **Buyer policy is on-chain anchored.** Before signing, the buyer reads the pod's CCA and bid,
   requires the registry's `allowedAuction(cca)`, checks `bid.owner == pod`, validates the Q96 amount
-  and max price, and requires an unexited bid inside the auction window.
+  and max price, rejects `askPrice > bid amount`, skips self-purchases, and requires an unexited bid
+  inside the auction window. It only buys native-ETH registries and passes the exact ask as slippage.
 - **Budget cap replaces the guard.** ParticleCS was dropped (docs/DECISIONS.md D8), so the buyer's
   spend limit is enforced locally before signing. It is not an on-chain guarantee.
 - **finalize is self-sufficient.** `BidPod.finalize` checkpoints internally before `claimTokens`,
