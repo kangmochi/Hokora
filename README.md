@@ -18,6 +18,7 @@ A secondary market for transferable claims on locked Continuous Clearing Auction
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![Vercel](https://img.shields.io/badge/Deployed-Vercel-000000?logo=vercel)
+[![CI](https://github.com/kangmochi/Hokora/actions/workflows/ci.yml/badge.svg)](https://github.com/kangmochi/Hokora/actions/workflows/ci.yml)
 
 </div>
 
