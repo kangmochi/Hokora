@@ -138,6 +138,12 @@ export function App() {
     }
   };
 
+  const handleCloseWallet = useCallback(() => setWalletOpen(false), []);
+  const handleRequireWallet = useCallback(() => {
+    setWalletError(null);
+    setWalletOpen(true);
+  }, []);
+
   const handlePrimaryCta = () => {
     if (route !== 'app') {
       navigate('app');
@@ -306,7 +312,7 @@ export function App() {
           walletChainId={walletChainId}
           walletClient={walletClient}
           onRefresh={refreshChain}
-          onRequireWallet={() => setWalletOpen(true)}
+          onRequireWallet={handleRequireWallet}
           onSwitchToSepolia={handleSwitchToSepolia}
         />
       )}
@@ -316,7 +322,7 @@ export function App() {
         discovered={discovered}
         error={walletError}
         connecting={connectingId}
-        onClose={() => setWalletOpen(false)}
+        onClose={handleCloseWallet}
         onSelectWallet={handleSelectWallet}
       />
     </div>

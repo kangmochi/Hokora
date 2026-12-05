@@ -52,7 +52,6 @@ const FAQ_ITEMS = [
 
 export function LandingPage({ snapshot, rpcError, onLaunchApp }: LandingPageProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [intentCmd, setIntentCmd] = useState('Inspect BidPod #01 · Settled Sepolia Proof');
   const [deckCenter, setDeckCenter] = useState(0);
   const [lcIdx, setLcIdx] = useState(0);
   const [capWithinLimit, setCapWithinLimit] = useState(true);
@@ -182,75 +181,48 @@ export function LandingPage({ snapshot, rpcError, onLaunchApp }: LandingPageProp
             <span>Ethereum Sepolia · Canonical Uniswap CCA v2.1.0</span>
           </div>
 
-          <h1 className="font-display text-4xl sm:text-6xl font-semibold tracking-[-0.035em] leading-[1.05]">
-            Liquidity for bids still
-            <br className="hidden sm:inline" /> locked in clearing.
+          <h1 className="font-display text-4xl sm:text-6xl font-semibold tracking-[-0.035em] leading-[1.06]">
+            Sell your locked Uniswap bid
+            <br className="hidden sm:inline" /> before the auction ends.
           </h1>
 
           <p
             className="max-w-xl mx-auto text-sm sm:text-base leading-relaxed"
             style={{ color: 'var(--ink-2)' }}
           >
-            Sell or buy locked Uniswap auction bids before the auction finishes—unlocking capital
-            early for sellers while every settled payout flows directly to the latest claim holder.
+            Turn an illiquid CCA bid into a transferable claim. Buy, sell, and settle with on-chain
+            proof—latest claim holder always gets paid.
           </p>
 
-          <div className="max-w-xl mx-auto pt-1 space-y-3">
-            <div className="p-2 rounded-2xl glass-panel flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 shadow-lg">
-              <div
-                className="flex items-center gap-2.5 px-3 py-2 text-xs sm:text-sm min-w-0"
-                style={{ color: 'var(--muted)' }}
-              >
-                <span
-                  className="serif-jp text-base shrink-0"
-                  style={{ color: 'var(--accent)' }}
-                  title="祠 (Hokora) — Miniature Shrine Vault"
-                >
-                  祠
-                </span>
-                <span className="mono truncate">{intentCmd}</span>
-              </div>
-              <button
-                onClick={onLaunchApp}
-                className="min-h-[44px] px-5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer shrink-0 transition-opacity hover:opacity-90 focus:outline-2 focus:outline-offset-2 focus:outline-[var(--accent)]"
-                style={{ background: 'var(--accent)', color: '#fff' }}
-              >
-                Open Dashboard →
-              </button>
-            </div>
+          {/* P0 #2: Two focused hero CTAs (1 primary product action + 1 secondary live proof action) */}
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <button
+              onClick={onLaunchApp}
+              className="min-h-[48px] px-7 py-3 rounded-full text-sm font-semibold cursor-pointer transition-opacity hover:opacity-90"
+              style={{ background: 'var(--accent)', color: '#fff' }}
+            >
+              Launch App →
+            </button>
+            <a
+              href={`${ETHERSCAN_BASE}/address/${CONTRACTS.registry}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[48px] px-6 py-3 rounded-full glass-panel text-sm font-medium inline-flex items-center gap-2 transition-opacity hover:opacity-85"
+              style={{ color: 'var(--ink)' }}
+            >
+              <span>View live Sepolia proof</span>
+              <span aria-hidden="true">↗</span>
+            </a>
+          </div>
 
-            <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
-              <button
-                onClick={() => setIntentCmd('Inspect BidPod #01 · Settled Sepolia Proof')}
-                className="min-h-[44px] px-3.5 py-2 rounded-full glass-panel cursor-pointer"
-                style={{ color: 'var(--ink-2)' }}
-              >
-                Inspect BidPod #01
-              </button>
-              <button
-                onClick={() => setIntentCmd('Buyer Agent · Local cap check (ask ≤ 0.0005 ETH)')}
-                className="min-h-[44px] px-3.5 py-2 rounded-full glass-panel cursor-pointer"
-                style={{ color: 'var(--ink-2)' }}
-              >
-                Preview Buyer Policy
-              </button>
-              <button
-                onClick={() => setIntentCmd('Interactive Demo · No wallet or gas required')}
-                className="min-h-[44px] px-3.5 py-2 rounded-full glass-panel cursor-pointer"
-                style={{ color: 'var(--ink-2)' }}
-              >
-                Try Safe Demo
-              </button>
-              <a
-                href="https://github.com/kangmochi/Hokora"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="min-h-[44px] px-3.5 py-2 rounded-full glass-panel mono inline-flex items-center transition-opacity hover:opacity-80"
-                style={{ color: 'var(--ink)' }}
-              >
-                Read Docs / GitHub ↗
-              </a>
-            </div>
+          {/* 3 concrete trust proofs (AgentPass / maki pattern) */}
+          <div
+            className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 pt-1 text-xs mono"
+            style={{ color: 'var(--muted)' }}
+          >
+            <span>✓ One BidPod per bid</span>
+            <span>✓ Latest holder gets paid</span>
+            <span>✓ Settled on Sepolia</span>
           </div>
         </div>
 
@@ -276,7 +248,7 @@ export function LandingPage({ snapshot, rpcError, onLaunchApp }: LandingPageProp
                   className="px-2.5 py-1 rounded-full"
                   style={{ background: 'var(--emerald-soft)', color: 'var(--emerald)' }}
                 >
-                  Auction #1 · Verified Settled
+                  Auction #1 · Settled on Sepolia
                 </span>
                 <span
                   className="px-2.5 py-1 rounded-full"
@@ -306,7 +278,7 @@ export function LandingPage({ snapshot, rpcError, onLaunchApp }: LandingPageProp
                     <div className="text-2xl font-semibold mono mt-1">
                       0.0004 ETH{' '}
                       <span className="text-xs font-normal" style={{ color: 'var(--emerald)' }}>
-                        Mid-auction trade verified
+                        Settled on Sepolia
                       </span>
                     </div>
                   </div>

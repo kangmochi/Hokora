@@ -22,20 +22,26 @@ export function WalletModal({
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
-  // Focus entry, focus trap, Escape close, and focus restoration (QA Medium #4)
+  // Focus entry, focus trap, Escape close, and focus restoration (P0 #4)
   useEffect(() => {
     if (!open) return;
 
     previousFocusRef.current = document.activeElement as HTMLElement | null;
+    // Focus synchronously on mount so immediate keyboard/a11y checks see focus inside modal
+    closeBtnRef.current?.focus({ preventScroll: true });
     const raf = requestAnimationFrame(() => {
-      closeBtnRef.current?.focus();
+      if (dialogRef.current && !dialogRef.current.contains(document.activeElement)) {
+        closeBtnRef.current?.focus({ preventScroll: true });
+      }
     });
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (e.key === 'Tab' && dialogRef.current) {
@@ -67,7 +73,7 @@ export function WalletModal({
       document.removeEventListener('keydown', handleKeyDown);
       previousFocusRef.current?.focus();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -87,6 +93,7 @@ export function WalletModal({
     >
       <div
         ref={dialogRef}
+        tabIndex={-1}
         className="w-full max-w-md rounded-3xl p-6 space-y-4 card-soft shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
@@ -104,6 +111,7 @@ export function WalletModal({
           </div>
           <button
             ref={closeBtnRef}
+            autoFocus
             onClick={onClose}
             aria-label="Close wallet modal"
             className="min-w-[44px] min-h-[44px] text-xs mono px-2.5 py-1 rounded-xl cursor-pointer flex items-center justify-center"

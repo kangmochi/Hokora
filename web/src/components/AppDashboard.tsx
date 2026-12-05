@@ -1,12 +1,14 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { formatEther, parseEther, type Address, type WalletClient } from 'viem';
 import { sepolia } from 'viem/chains';
 import {
   CONTRACTS,
   ETHERSCAN_BASE,
   REGISTRY_ABI,
+  SEPOLIA_ACTIVITY_EVENTS,
   VERIFIED_SEPOLIA_PROOFS,
   shortAddr,
+  type ActivityEvent,
   type LiveProtocolSnapshot,
 } from '../lib/contracts';
 
@@ -22,6 +24,8 @@ interface AppDashboardProps {
   onRequireWallet: () => void;
   onSwitchToSepolia: () => void;
 }
+
+type DashboardTab = 'market' | 'portfolio' | 'proofs' | 'how-it-works';
 
 interface DemoPod {
   id: number;
@@ -46,13 +50,12 @@ interface ReceiptState {
 }
 
 const INITIAL_DEMO_PODS: DemoPod[] = [
-  { id: 1, title: 'BidPod-01 (Demo)', locked: '0.0010 ETH', ask: '0.0004 ETH', seal: '売 · DEMO', action: 'Simulate Buy Claim', fn: 'buyBidClaim' },
-  { id: 2, title: 'BidPod-02 (Demo)', locked: '0.0020 ETH', ask: '0.0008 ETH', seal: '売 · DEMO', action: 'Simulate Buy Claim', fn: 'buyBidClaim' },
-  { id: 3, title: 'BidPod-03 (Demo)', locked: '0.0015 ETH', ask: '—', seal: '待 · EXIT', action: 'Simulate Finalize', fn: 'finalize' },
-  { id: 4, title: 'BidPod-04 (Demo)', locked: '0.0012 ETH', ask: '—', seal: '封 · LOCKED', action: 'Simulate List', fn: 'list' },
+  { id: 1, title: 'BidPod-01', locked: '0.0010 ETH', ask: '0.0004 ETH', seal: '売 · DEMO', action: 'Simulate Buy Claim', fn: 'buyBidClaim' },
+  { id: 2, title: 'BidPod-02', locked: '0.0020 ETH', ask: '0.0008 ETH', seal: '売 · DEMO', action: 'Simulate Buy Claim', fn: 'buyBidClaim' },
+  { id: 3, title: 'BidPod-03', locked: '0.0015 ETH', ask: '—', seal: '待 · EXIT', action: 'Simulate Finalize', fn: 'finalize' },
+  { id: 4, title: 'BidPod-04', locked: '0.0012 ETH', ask: '—', seal: '封 · LOCKED', action: 'Simulate List', fn: 'list' },
 ];
 
-// QA Low #6: phase 4 is CLAIM OPEN (not SETTLED) until finalize completes
 const DEMO_PHASES = [
   { pill: '01 · BIDDING', phase: 'BIDDING', price: '0.0004 ETH', blk: '#12,267,453' },
   { pill: '02 · OUTBID / LISTED', phase: 'LISTED', price: '0.0004 ETH', blk: '#12,267,473' },
@@ -60,11 +63,10 @@ const DEMO_PHASES = [
   { pill: '04 · CLAIM OPEN', phase: 'CLAIM OPEN', price: '0.0006 ETH', blk: '#12,267,518' },
 ];
 
-// QA High #1: Accurate shipped Uniswap-only deterministic EOA agent pipeline
 const PIPE_CAPTIONS = [
-  'Seller Agent watching CCA CheckpointUpdated & ClearingPriceUpdated events',
-  'Buyer Agent (plain EOA) checking askPrice against local budget cap (0.0005 ETH)',
-  'Settlement Agent computing checkpoint hints for exit() & finalize() sweep',
+  'Seller Agent watches CCA CheckpointUpdated & ClearingPriceUpdated events',
+  'Buyer Agent (plain EOA) checks askPrice against local budget cap (0.0005 ETH)',
+  'Settlement Agent computes checkpoint hints for exit() & finalize() sweep',
 ];
 
 export function AppDashboard({
@@ -79,11 +81,13 @@ export function AppDashboard({
   onRequireWallet,
   onSwitchToSepolia,
 }: AppDashboardProps) {
+  const [tab, setTab] = useState<DashboardTab>('market');
   const [mode, setMode] = useState<'sepolia' | 'demo'>('sepolia');
-  const [activeRail, setActiveRail] = useState<'market' | 'agents' | 'proofs'>('market');
   const [scrubber, setScrubber] = useState(1);
   const [pipeIdx, setPipeIdx] = useState(1);
   const [demoPods, setDemoPods] = useState<DemoPod[]>(INITIAL_DEMO_PODS);
+  const [demoEvents, setDemoEvents] = useState<ActivityEvent[]>([]);
+  const [liveEvents, setLiveEvents] = useState<ActivityEvent[]>([]);
   const [busyPodId, setBusyPodId] = useState<number | null>(null);
   const [policyAllow, setPolicyAllow] = useState(true);
   const [txError, setTxError] = useState<string | null>(null);
@@ -92,7 +96,7 @@ export function AppDashboard({
     token: '#01',
     action: 'buyBidClaim',
     amount: '0.0004 ETH',
-    status: 'VERIFIED',
+    status: 'Settled on Sepolia',
     source: 'SEPOLIA PROOF',
     ok: true,
     isSimulated: false,
@@ -102,14 +106,29 @@ export function AppDashboard({
   const wrongNetwork = Boolean(walletAddress && walletChainId !== null && walletChainId !== sepolia.id);
   const allClaims = snapshot?.claims ?? [];
   const activeListings = allClaims.filter((c) => c.state === 1 || c.state === 2);
+  const pendingSettlement = allClaims.filter((c) => c.state === 2);
   const historicalPods = allClaims.filter((c) => c.state === 3 || c.state === 4);
+
+  const myClaims = useMemo(() => {
+    if (!walletAddress) return [];
+    const target = walletAddress.toLowerCase();
+    return activeListings.filter(
+      (c) => c.owner?.toLowerCase() === target || c.seller.toLowerCase() === target
+    );
+  }, [activeListings, walletAddress]);
+
+  const activityFeed = useMemo(() => {
+    if (mode === 'demo') {
+      return [...demoEvents, ...SEPOLIA_ACTIVITY_EVENTS].slice(0, 8);
+    }
+    return [...liveEvents, ...SEPOLIA_ACTIVITY_EVENTS].slice(0, 8);
+  }, [mode, demoEvents, liveEvents]);
 
   const pushReceipt = (next: ReceiptState) => {
     setReceipt(next);
     setReceiptKey((k) => k + 1);
   };
 
-  // QA Medium #3: Simulated receipts NEVER link to unrelated real Sepolia transactions
   const handleDemoAction = (pod: DemoPod) => {
     setBusyPodId(pod.id);
     setTimeout(() => {
@@ -121,17 +140,35 @@ export function AppDashboard({
         )
       );
       setBusyPodId(null);
+
+      const actionLabel: ActivityEvent['action'] =
+        pod.fn === 'buyBidClaim' ? 'Purchased' : pod.fn === 'finalize' ? 'Finalized' : 'Listed';
+
+      setDemoEvents((prev) => [
+        {
+          id: `demo-${Date.now()}-${pod.id}`,
+          action: actionLabel,
+          podLabel: `BidPod #0${pod.id}`,
+          amount: pod.ask === '—' ? pod.locked : pod.ask,
+          actor: 'Demo Session',
+          block: DEMO_PHASES[scrubber].blk,
+          source: 'demo',
+          txHash: null,
+        },
+        ...prev,
+      ]);
+
       pushReceipt({
         token: `#0${pod.id}`,
         action: pod.fn,
         amount: pod.ask === '—' ? pod.locked : pod.ask,
-        status: 'SIMULATED',
+        status: 'Simulated',
         source: 'DEMO MODE',
         ok: true,
         isSimulated: true,
         txHash: null,
       });
-    }, 500);
+    }, 450);
   };
 
   const handleLiveWrite = async (
@@ -180,11 +217,30 @@ export function AppDashboard({
           chain: sepolia,
         });
       }
+
+      const amountLabel = askWei > 0n ? `${formatEther(askWei)} ETH` : '0 ETH';
+      const actionLabel: ActivityEvent['action'] =
+        fn === 'buyBidClaim' ? 'Purchased' : fn === 'finalize' ? 'Finalized' : 'Listed';
+
+      setLiveEvents((prev) => [
+        {
+          id: `live-${Date.now()}-${tokenId}`,
+          action: actionLabel,
+          podLabel: `BidPod #0${tokenId}`,
+          amount: amountLabel,
+          actor: shortAddr(walletAddress),
+          block: snapshot ? `#${snapshot.blockNumber.toLocaleString()}` : 'Pending',
+          source: 'sepolia',
+          txHash: hash,
+        },
+        ...prev,
+      ]);
+
       pushReceipt({
         token: `#0${tokenId}`,
         action: fn,
-        amount: askWei > 0n ? `${formatEther(askWei)} ETH` : '0 ETH',
-        status: 'SUBMITTED',
+        amount: amountLabel,
+        status: 'Submitted on Sepolia',
         source: 'SEPOLIA TX',
         ok: true,
         isSimulated: false,
@@ -199,318 +255,829 @@ export function AppDashboard({
   };
 
   const phaseMeta = DEMO_PHASES[scrubber];
+  const remainingDemoPods = demoPods.filter((p) => !p.done).length;
 
   return (
-    <main className="max-w-6xl mx-auto px-4 sm:px-8 py-6">
-      <div className="flex flex-col md:flex-row gap-5 items-start">
-        {/* FLOATING SLIM LEFT ICON RAIL */}
-        <aside
-          aria-label="Dashboard navigation"
-          className="w-full md:w-16 p-2 rounded-2xl card-soft flex md:flex-col items-center justify-around md:justify-start gap-2 md:sticky md:top-24 shrink-0"
+    <main className="max-w-6xl mx-auto px-4 sm:px-8 py-6 space-y-5">
+      {/* Alert Banners */}
+      {rpcError && (
+        <div
+          role="alert"
+          className="p-4 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs mono"
+          style={{
+            background: 'var(--amber-soft)',
+            border: '1px solid var(--amber)',
+            color: 'var(--amber)',
+          }}
         >
-          {[
-            {
-              id: 'market' as const,
-              label: 'Marketplace',
-              icon: (
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-                  <rect x="3" y="3" width="7" height="7" rx="1.5" />
-                  <rect x="14" y="3" width="7" height="7" rx="1.5" />
-                  <rect x="3" y="14" width="7" height="7" rx="1.5" />
-                  <rect x="14" y="14" width="7" height="7" rx="1.5" />
-                </svg>
-              ),
-            },
-            {
-              id: 'agents' as const,
-              label: 'Buyer Policy',
-              icon: (
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-                  <circle cx="12" cy="12" r="9" />
-                  <path d="M12 7v5l3 3" />
-                </svg>
-              ),
-            },
-            {
-              id: 'proofs' as const,
-              label: 'Sepolia Proofs',
-              icon: (
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-                  <path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3z" />
-                  <path d="M9 8h6M9 12h6M9 16h3" />
-                </svg>
-              ),
-            },
-          ].map((item) => {
-            const active = activeRail === item.id;
+          <span>
+            <strong>Sepolia RPC unavailable:</strong> {rpcError}. On-chain data may be stale.
+          </span>
+          <button
+            onClick={onRefresh}
+            className="min-h-[44px] px-4 py-2 rounded-xl font-semibold cursor-pointer"
+            style={{ background: 'var(--amber)', color: '#090A0E' }}
+          >
+            Retry Sync
+          </button>
+        </div>
+      )}
+
+      {wrongNetwork && (
+        <div
+          role="alert"
+          className="p-4 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs mono"
+          style={{
+            background: 'var(--accent-soft)',
+            border: '1px solid var(--accent)',
+            color: 'var(--accent)',
+          }}
+        >
+          <span>
+            Wrong network (Chain ID {walletChainId}). Switch to Ethereum Sepolia (11155111) to
+            execute on-chain actions.
+          </span>
+          <button
+            onClick={onSwitchToSepolia}
+            className="min-h-[44px] px-4 py-2 rounded-xl font-semibold cursor-pointer"
+            style={{ background: 'var(--accent)', color: '#fff' }}
+          >
+            Switch to Sepolia
+          </button>
+        </div>
+      )}
+
+      {txError && (
+        <div
+          role="alert"
+          className="p-3 rounded-2xl text-xs mono"
+          style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+        >
+          {txError}
+        </div>
+      )}
+
+      {/* Labeled Primary Navigation Tab Bar + Compact Mode Controls */}
+      <div
+        className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b"
+        style={{ borderColor: 'var(--line)' }}
+      >
+        <nav
+          aria-label="Dashboard sections"
+          className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0"
+        >
+          {(
+            [
+              { id: 'market', label: 'Marketplace' },
+              { id: 'portfolio', label: `My Claims${walletAddress ? ` (${myClaims.length})` : ''}` },
+              { id: 'proofs', label: 'Proof & Contracts' },
+              { id: 'how-it-works', label: 'How It Works' },
+            ] as const
+          ).map((item) => {
+            const active = tab === item.id;
             return (
               <button
                 key={item.id}
-                aria-label={item.label}
-                aria-pressed={active}
-                onClick={() => setActiveRail(item.id)}
-                className="rail-item w-11 h-11 rounded-xl flex items-center justify-center cursor-pointer transition-colors"
+                aria-current={active ? 'page' : undefined}
+                onClick={() => setTab(item.id)}
+                className="min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap cursor-pointer transition-colors"
                 style={{
-                  background: active ? 'var(--accent-soft)' : 'transparent',
-                  color: active ? 'var(--accent)' : 'var(--muted)',
+                  background: active ? 'var(--pill-bg)' : 'var(--bg-elev)',
+                  color: active ? 'var(--pill-ink)' : 'var(--ink-2)',
+                  border: active ? '1px solid transparent' : '1px solid var(--line)',
                 }}
               >
-                {item.icon}
-                <span
-                  className="rail-tip hidden md:inline px-2.5 py-1 rounded-lg text-xs mono"
-                  style={{ background: 'var(--pill-bg)', color: 'var(--pill-ink)' }}
-                >
-                  {item.label}
-                </span>
+                {item.label}
               </button>
             );
           })}
-        </aside>
+        </nav>
 
-        {/* BENTO WORKSPACE */}
-        <div className="flex-1 w-full space-y-5 min-w-0">
-          {/* QA Medium #2: Explicit RPC Failure / Stale Data Warning Banner */}
-          {rpcError && (
-            <div
-              role="alert"
-              className="p-4 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs mono"
-              style={{
-                background: 'var(--amber-soft)',
-                border: '1px solid var(--amber)',
-                color: 'var(--amber)',
-              }}
-            >
-              <span>
-                <strong>Sepolia RPC unavailable:</strong> {rpcError}. Displayed on-chain data may be
-                stale or incomplete.
-              </span>
-              <button
-                onClick={onRefresh}
-                className="min-h-[44px] px-4 py-2 rounded-xl font-semibold cursor-pointer"
-                style={{ background: 'var(--amber)', color: '#090A0E' }}
-              >
-                Retry Sync
-              </button>
-            </div>
-          )}
-
-          {/* Sepolia Network Guard Banner */}
-          {wrongNetwork && (
-            <div
-              role="alert"
-              className="p-4 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs mono"
-              style={{
-                background: 'var(--accent-soft)',
-                border: '1px solid var(--accent)',
-                color: 'var(--accent)',
-              }}
-            >
-              <span>
-                Wrong network detected (Chain ID {walletChainId}). Switch to Ethereum Sepolia
-                (11155111) to execute on-chain actions.
-              </span>
-              <button
-                onClick={onSwitchToSepolia}
-                className="min-h-[44px] px-4 py-2 rounded-xl font-semibold cursor-pointer"
-                style={{ background: 'var(--accent)', color: '#fff' }}
-              >
-                Switch to Sepolia
-              </button>
-            </div>
-          )}
-
-          {/* Top Mode Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <span
-                className="min-h-[40px] px-3.5 py-1.5 rounded-full text-xs mono font-semibold inline-flex items-center gap-2"
-                style={{
-                  background:
-                    mode === 'demo'
-                      ? 'var(--accent-soft)'
-                      : rpcError
-                      ? 'var(--amber-soft)'
-                      : 'var(--emerald-soft)',
-                  color:
-                    mode === 'demo'
-                      ? 'var(--accent)'
-                      : rpcError
-                      ? 'var(--amber)'
-                      : 'var(--emerald)',
-                  border: `1px solid ${
-                    mode === 'demo'
-                      ? 'var(--accent)'
-                      : rpcError
-                      ? 'var(--amber)'
-                      : 'var(--emerald)'
-                  }`,
-                }}
-              >
-                <span
-                  className="w-1.5 h-1.5 rounded-full"
-                  style={{
-                    background:
-                      mode === 'demo'
-                        ? 'var(--accent)'
-                        : rpcError
-                        ? 'var(--amber)'
-                        : 'var(--emerald)',
-                  }}
-                />
-                {mode === 'demo'
-                  ? 'DEMO MODE · SIMULATED'
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className="min-h-[40px] px-3 py-1.5 rounded-full text-xs mono font-semibold inline-flex items-center gap-2"
+            style={{
+              background:
+                mode === 'demo'
+                  ? 'var(--accent-soft)'
                   : rpcError
-                  ? 'SEPOLIA · RPC STALE'
-                  : 'SEPOLIA · ON-CHAIN'}
-              </span>
+                  ? 'var(--amber-soft)'
+                  : 'var(--emerald-soft)',
+              color:
+                mode === 'demo'
+                  ? 'var(--accent)'
+                  : rpcError
+                  ? 'var(--amber)'
+                  : 'var(--emerald)',
+            }}
+          >
+            <span
+              className="w-1.5 h-1.5 rounded-full"
+              style={{
+                background:
+                  mode === 'demo'
+                    ? 'var(--accent)'
+                    : rpcError
+                    ? 'var(--amber)'
+                    : 'var(--emerald)',
+              }}
+            />
+            {mode === 'demo'
+              ? 'DEMO MODE · SIMULATED'
+              : rpcError
+              ? 'SEPOLIA · RPC STALE'
+              : 'SEPOLIA · ON-CHAIN'}
+          </span>
 
-              <div
-                className="p-1 rounded-full flex text-xs mono"
-                style={{ background: 'var(--bg-elev)', border: '1px solid var(--line)' }}
-              >
-                <button
-                  aria-pressed={mode === 'sepolia'}
-                  onClick={() => setMode('sepolia')}
-                  className="min-h-[44px] px-3.5 py-1 rounded-full cursor-pointer transition-all"
-                  style={{
-                    background: mode === 'sepolia' ? 'var(--pill-bg)' : 'transparent',
-                    color: mode === 'sepolia' ? 'var(--pill-ink)' : 'var(--muted)',
-                    fontWeight: mode === 'sepolia' ? 600 : 400,
-                  }}
-                >
-                  Sepolia
-                </button>
-                <button
-                  aria-pressed={mode === 'demo'}
-                  onClick={() => setMode('demo')}
-                  className="min-h-[44px] px-3.5 py-1 rounded-full cursor-pointer transition-all"
-                  style={{
-                    background: mode === 'demo' ? 'var(--pill-bg)' : 'transparent',
-                    color: mode === 'demo' ? 'var(--pill-ink)' : 'var(--muted)',
-                    fontWeight: mode === 'demo' ? 600 : 400,
-                  }}
-                >
-                  Interactive Demo
-                </button>
-              </div>
-              <button
-                onClick={onRefresh}
-                className="min-h-[44px] px-3.5 py-1.5 rounded-full text-xs mono cursor-pointer"
-                style={{ background: 'var(--bg-elev)', border: '1px solid var(--line)', color: 'var(--ink-2)' }}
-              >
-                {loadingSnapshot ? 'Syncing RPC...' : '↻ Sync RPC'}
-              </button>
-            </div>
-
-            <div className="text-xs mono flex flex-wrap items-center gap-3" style={{ color: 'var(--muted)' }}>
-              {lastSyncedAt && !rpcError && <span>Updated {lastSyncedAt}</span>}
-              <span>
-                Registry:{' '}
-                <a
-                  href={`${ETHERSCAN_BASE}/address/${CONTRACTS.registry}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="underline"
-                  style={{ color: 'var(--ink-2)' }}
-                >
-                  {shortAddr(CONTRACTS.registry)} ↗
-                </a>
-              </span>
-            </div>
+          <div
+            className="p-0.5 rounded-full flex text-xs mono"
+            style={{ background: 'var(--bg-elev)', border: '1px solid var(--line)' }}
+          >
+            <button
+              aria-pressed={mode === 'sepolia'}
+              onClick={() => setMode('sepolia')}
+              className="min-h-[40px] px-3 py-1 rounded-full cursor-pointer transition-all"
+              style={{
+                background: mode === 'sepolia' ? 'var(--pill-bg)' : 'transparent',
+                color: mode === 'sepolia' ? 'var(--pill-ink)' : 'var(--muted)',
+                fontWeight: mode === 'sepolia' ? 600 : 400,
+              }}
+            >
+              Sepolia
+            </button>
+            <button
+              aria-pressed={mode === 'demo'}
+              onClick={() => setMode('demo')}
+              className="min-h-[40px] px-3 py-1 rounded-full cursor-pointer transition-all"
+              style={{
+                background: mode === 'demo' ? 'var(--pill-bg)' : 'transparent',
+                color: mode === 'demo' ? 'var(--pill-ink)' : 'var(--muted)',
+                fontWeight: mode === 'demo' ? 600 : 400,
+              }}
+            >
+              Demo
+            </button>
           </div>
 
-          {txError && (
-            <div
-              className="p-3 rounded-2xl text-xs mono"
-              style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
-            >
-              {txError}
-            </div>
-          )}
+          <button
+            onClick={onRefresh}
+            className="min-h-[40px] px-3 py-1.5 rounded-full text-xs mono cursor-pointer"
+            style={{ background: 'var(--bg-elev)', border: '1px solid var(--line)', color: 'var(--ink-2)' }}
+          >
+            {loadingSnapshot ? 'Syncing...' : '↻ Sync'}
+          </button>
+        </div>
+      </div>
 
-          {/* KPI Strip + Accessible Scrubber */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <div className="lg:col-span-7 grid grid-cols-3 gap-3">
-              <div className="card-soft p-4">
-                <div className="text-xs mono" style={{ color: 'var(--muted)' }}>
-                  {mode === 'sepolia' ? 'Active Listings' : 'Demo Clearing'}
+      {/* TAB 1: MARKETPLACE (Product-First Order: Listings -> Portfolio Summary -> Recent Activity) */}
+      {tab === 'market' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="lg:col-span-8 space-y-6">
+            {/* 1. MARKETPLACE LISTINGS FIRST */}
+            {mode === 'sepolia' ? (
+              activeListings.length === 0 ? (
+                <section className="card-soft p-6 sm:p-7 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h1 className="text-lg sm:text-xl font-semibold font-display">
+                      {rpcError
+                        ? 'Unable to load Sepolia listings'
+                        : 'No claims available to buy right now'}
+                    </h1>
+                    <span className="text-xs mono" style={{ color: 'var(--muted)' }}>
+                      {snapshot ? 'totalSupply() = 0' : 'RPC offline'}
+                    </span>
+                  </div>
+                  <p className="text-sm leading-relaxed" style={{ color: 'var(--ink-2)' }}>
+                    {rpcError
+                      ? 'Sepolia RPC did not respond. Retry sync above or explore the gas-free Interactive Demo offline.'
+                      : 'Sepolia Auction #1 has already graduated and all BidPod claims were finalized and swept to their latest holders. Try the Interactive Demo to simulate buying, listing, and settling claims without gas.'}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-4 pt-1">
+                    <button
+                      onClick={() => setMode('demo')}
+                      className="min-h-[44px] px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer"
+                      style={{ background: 'var(--accent)', color: '#fff' }}
+                    >
+                      Try Interactive Demo →
+                    </button>
+                    <button
+                      onClick={() => setTab('proofs')}
+                      className="min-h-[44px] px-2 py-2 text-xs mono underline cursor-pointer"
+                      style={{ color: 'var(--ink-2)' }}
+                    >
+                      View settled Sepolia proofs
+                    </button>
+                  </div>
+                </section>
+              ) : (
+                <section className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h1 className="text-lg font-semibold font-display">
+                      Available Claims ({activeListings.length})
+                    </h1>
+                    <span className="text-xs mono" style={{ color: 'var(--muted)' }}>
+                      Sepolia On-Chain
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {activeListings.map((c) => (
+                      <div key={c.tokenId} className="card-soft p-5 space-y-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="text-xs mono" style={{ color: 'var(--muted)' }}>
+                              Claim #{c.tokenId} · {shortAddr(c.pod)}
+                            </div>
+                            <div className="text-base font-semibold font-display mt-0.5">
+                              BidPod-0{c.tokenId}
+                            </div>
+                          </div>
+                          <span className="hanko">{c.listed ? '売 · LISTED' : '封 · ACTIVE'}</span>
+                        </div>
+                        <div
+                          className="grid grid-cols-2 gap-3 py-3 border-y text-xs mono"
+                          style={{ borderColor: 'var(--line)' }}
+                        >
+                          <div>
+                            <div style={{ color: 'var(--muted)' }}>Status</div>
+                            <div className="font-semibold mt-0.5">{c.stateLabel}</div>
+                          </div>
+                          <div>
+                            <div style={{ color: 'var(--muted)' }}>Ask Price</div>
+                            <div className="font-semibold mt-0.5" style={{ color: 'var(--accent)' }}>
+                              {c.askEth}
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          disabled={busyPodId === c.tokenId || wrongNetwork}
+                          onClick={() =>
+                            handleLiveWrite(
+                              c.tokenId,
+                              c.state === 2 ? 'finalize' : c.listed ? 'buyBidClaim' : 'list',
+                              c.askPriceWei
+                            )
+                          }
+                          className="min-h-[44px] w-full py-2.5 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50"
+                          style={{ background: 'var(--accent)', color: '#fff' }}
+                        >
+                          {busyPodId === c.tokenId
+                            ? 'Waiting Signature...'
+                            : c.state === 2
+                            ? 'Finalize & Sweep'
+                            : c.listed
+                            ? `Buy Claim (${c.askEth})`
+                            : 'List Claim (0.0005 ETH)'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )
+            ) : (
+              <section className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h1 className="text-lg font-semibold font-display">
+                      Interactive Demo Marketplace
+                    </h1>
+                    <p className="text-xs" style={{ color: 'var(--muted)' }}>
+                      Simulated claims · No wallet or gas required
+                    </p>
+                  </div>
+                  <span className="text-xs mono" style={{ color: 'var(--accent)' }}>
+                    {remainingDemoPods} open in demo
+                  </span>
                 </div>
-                <div className="text-xl font-semibold mono mt-1">
-                  {mode === 'sepolia'
-                    ? snapshot
-                      ? `${activeListings.length} Active`
-                      : 'Unavailable'
-                    : phaseMeta.price}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {demoPods.map((p) => (
+                    <div key={p.id} className="card-soft p-5 space-y-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="text-xs mono" style={{ color: 'var(--muted)' }}>
+                            Demo Claim #0{p.id}
+                          </div>
+                          <div className="text-base font-semibold font-display mt-0.5">
+                            {p.title}
+                          </div>
+                        </div>
+                        <span
+                          className="hanko"
+                          style={{
+                            borderColor: p.done ? 'var(--emerald)' : 'var(--accent)',
+                            color: p.done ? 'var(--emerald)' : 'var(--accent)',
+                          }}
+                        >
+                          {p.seal}
+                        </span>
+                      </div>
+                      <div
+                        className="grid grid-cols-2 gap-3 py-3 border-y text-xs mono"
+                        style={{ borderColor: 'var(--line)' }}
+                      >
+                        <div>
+                          <div style={{ color: 'var(--muted)' }}>Locked Bid</div>
+                          <div className="font-semibold mt-0.5">{p.locked}</div>
+                        </div>
+                        <div>
+                          <div style={{ color: 'var(--muted)' }}>Demo Ask</div>
+                          <div
+                            className="font-semibold mt-0.5"
+                            style={{ color: p.ask === '—' ? 'var(--ink)' : 'var(--accent)' }}
+                          >
+                            {p.ask}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        disabled={Boolean(p.done) || busyPodId === p.id}
+                        onClick={() => handleDemoAction(p)}
+                        className="min-h-[44px] w-full py-2.5 rounded-xl text-xs font-semibold cursor-pointer flex items-center justify-center gap-2 transition-all disabled:opacity-60"
+                        style={{
+                          background: p.done ? 'var(--emerald-soft)' : 'var(--accent)',
+                          color: p.done ? 'var(--emerald)' : '#fff',
+                        }}
+                      >
+                        {busyPodId === p.id ? (
+                          <span>Simulating...</span>
+                        ) : p.done ? (
+                          <span>✓ Simulated</span>
+                        ) : (
+                          <span>{p.action}</span>
+                        )}
+                      </button>
+                    </div>
+                  ))}
                 </div>
+              </section>
+            )}
+
+            {/* 2. PORTFOLIO SUMMARY (Flat surface with dividers — reduced card nesting) */}
+            <section className="card-soft p-5">
+              <div className="flex items-center justify-between pb-3 border-b" style={{ borderColor: 'var(--line)' }}>
+                <h2 className="text-sm font-semibold font-display">Portfolio &amp; Protocol Summary</h2>
+                {lastSyncedAt && !rpcError && (
+                  <span className="text-xs mono" style={{ color: 'var(--muted)' }}>
+                    Synced {lastSyncedAt}
+                  </span>
+                )}
               </div>
-              <div className="card-soft p-4">
-                <div className="text-xs mono" style={{ color: 'var(--muted)' }}>
-                  {mode === 'sepolia' ? 'Live Sepolia Block' : 'Snapshot Block (Replay)'}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-4">
+                <div>
+                  <div className="text-xs" style={{ color: 'var(--muted)' }}>
+                    Available to Buy
+                  </div>
+                  <div className="text-lg font-semibold mono mt-1">
+                    {mode === 'demo'
+                      ? `${remainingDemoPods} Demo`
+                      : snapshot
+                      ? `${activeListings.length} Claims`
+                      : 'Unavailable'}
+                  </div>
                 </div>
-                <div className="text-xl font-semibold mono mt-1">
-                  {mode === 'sepolia'
-                    ? snapshot
+                <div>
+                  <div className="text-xs" style={{ color: 'var(--muted)' }}>
+                    Your Active Claims
+                  </div>
+                  <div className="text-lg font-semibold mono mt-1">
+                    {walletAddress ? `${myClaims.length} Owned` : 'Not Connected'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs" style={{ color: 'var(--muted)' }}>
+                    Pending Settlement
+                  </div>
+                  <div
+                    className="text-lg font-semibold mono mt-1"
+                    style={{ color: pendingSettlement.length > 0 ? 'var(--amber)' : 'var(--ink)' }}
+                  >
+                    {snapshot ? `${pendingSettlement.length} Awaiting` : 'Unavailable'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs" style={{ color: 'var(--muted)' }}>
+                    {mode === 'demo' ? 'Replay Block' : 'Sepolia Block'}
+                  </div>
+                  <div className="text-lg font-semibold mono mt-1">
+                    {mode === 'demo'
+                      ? phaseMeta.blk
+                      : snapshot
                       ? `#${snapshot.blockNumber.toLocaleString()}`
-                      : 'Unavailable'
-                    : phaseMeta.blk}
+                      : 'Unavailable'}
+                  </div>
                 </div>
               </div>
-              <div className="card-soft p-4">
-                <div className="text-xs mono" style={{ color: 'var(--muted)' }}>
-                  {mode === 'sepolia' ? 'Historical Pods' : 'Demo Phase'}
-                </div>
-                <div
-                  className="text-xl font-semibold mono mt-1"
-                  style={{
-                    color:
-                      mode === 'demo' && scrubber === 3 ? 'var(--amber)' : 'var(--emerald)',
-                  }}
-                >
-                  {mode === 'sepolia'
-                    ? snapshot
-                      ? `${historicalPods.length} Settled`
-                      : 'Unavailable'
-                    : phaseMeta.phase}
-                </div>
-              </div>
-            </div>
+            </section>
 
-            <div className="lg:col-span-5 card-soft p-4 flex flex-col justify-between gap-2">
-              <div className="flex justify-between text-xs mono">
-                <label htmlFor="demo-lifecycle-slider" style={{ color: 'var(--muted)' }}>
-                  Demo Lifecycle Simulator
-                </label>
-                <span style={{ color: 'var(--accent)' }}>
-                  {mode === 'sepolia' ? 'Auction #1 Settled' : phaseMeta.pill}
+            {/* 3. MINIMAL RECENT ACTIVITY TIMELINE (Sepolia vs Demo clearly separated) */}
+            <section className="card-soft p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold font-display">Recent Activity</h2>
+                <span className="text-xs mono" style={{ color: 'var(--muted)' }}>
+                  {mode === 'demo' ? 'Demo + Sepolia Archive' : 'Sepolia On-Chain Events'}
                 </span>
               </div>
-              <input
-                id="demo-lifecycle-slider"
-                type="range"
-                min={0}
-                max={3}
-                value={scrubber}
-                aria-label="Simulate CCA auction lifecycle phase"
-                aria-valuetext={phaseMeta.pill}
-                onChange={(e) => {
-                  setMode('demo');
-                  setScrubber(Number(e.target.value));
-                }}
-                className="w-full accent-[#F03852] cursor-pointer"
-              />
-              <div className="flex justify-between text-[11px] mono" style={{ color: 'var(--muted)' }}>
-                <span>Bid</span>
-                <span>List</span>
-                <span>Exit</span>
-                <span>Claim</span>
+
+              <div className="divide-y" style={{ borderColor: 'var(--line)' }}>
+                {activityFeed.map((ev) => (
+                  <div
+                    key={ev.id}
+                    className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs mono"
+                    style={{ borderColor: 'var(--line)' }}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className="px-2 py-0.5 rounded-md font-semibold shrink-0"
+                        style={{
+                          background:
+                            ev.source === 'demo'
+                              ? 'var(--amber-soft)'
+                              : ev.action === 'Finalized'
+                              ? 'var(--emerald-soft)'
+                              : 'var(--bg-elev)',
+                          color:
+                            ev.source === 'demo'
+                              ? 'var(--amber)'
+                              : ev.action === 'Finalized'
+                              ? 'var(--emerald)'
+                              : 'var(--ink)',
+                        }}
+                      >
+                        {ev.action}
+                      </span>
+                      <span className="font-semibold">{ev.podLabel}</span>
+                      <span style={{ color: 'var(--ink-2)' }}>{ev.amount}</span>
+                      <span className="hidden sm:inline" style={{ color: 'var(--muted)' }}>
+                        · {ev.actor}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span style={{ color: 'var(--muted)' }}>{ev.block}</span>
+                      {ev.source === 'sepolia' && ev.txHash ? (
+                        <a
+                          href={`${ETHERSCAN_BASE}/tx/${ev.txHash}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="underline"
+                          style={{ color: 'var(--emerald)' }}
+                        >
+                          Sepolia ↗
+                        </a>
+                      ) : (
+                        <span style={{ color: 'var(--amber)' }}>DEMO · NO TX</span>
+                      )}
+                    </div>
+                  </div>
+                ))}
               </div>
-            </div>
+            </section>
           </div>
 
-          {/* DETERMINISTIC EOA AGENT PIPELINE */}
-          <div className="card-soft p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
+          {/* RIGHT COLUMN: EXECUTION RECEIPT + QUICK LINKS */}
+          <aside className="lg:col-span-4 space-y-4">
+            <div className="card-soft p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold font-display">Latest Receipt</h2>
+                <span
+                  className="text-[11px] mono px-2 py-0.5 rounded-full"
+                  style={{
+                    background: receipt.isSimulated ? 'var(--amber-soft)' : 'var(--emerald-soft)',
+                    color: receipt.isSimulated ? 'var(--amber)' : 'var(--emerald)',
+                  }}
+                >
+                  {receipt.isSimulated ? 'Simulated' : 'On-Chain'}
+                </span>
+              </div>
+
+              <div
+                key={receiptKey}
+                className="rounded-xl p-4 space-y-3 mono text-xs receipt-print"
+                style={{ background: 'var(--bg-elev)', border: '1px dashed var(--line-hi)' }}
+              >
+                <div
+                  className="flex items-center justify-between pb-2.5 border-b"
+                  style={{ borderColor: 'var(--line)' }}
+                >
+                  <span className="font-semibold tracking-widest">HOKORA · 祠</span>
+                  <span style={{ color: receipt.ok ? 'var(--emerald)' : 'var(--accent)' }}>
+                    {receipt.status}
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  <div className="flex justify-between">
+                    <span style={{ color: 'var(--muted)' }}>Token</span>
+                    <span>{receipt.token}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span style={{ color: 'var(--muted)' }}>Action</span>
+                    <span>{receipt.action}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span style={{ color: 'var(--muted)' }}>Amount</span>
+                    <span>{receipt.amount}</span>
+                  </div>
+                </div>
+                <div
+                  className="pt-2.5 border-t flex items-center justify-between gap-2"
+                  style={{ borderColor: 'var(--line)' }}
+                >
+                  {!receipt.isSimulated && receipt.txHash ? (
+                    <a
+                      href={`${ETHERSCAN_BASE}/tx/${receipt.txHash}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[11px] underline"
+                      style={{ color: 'var(--emerald)' }}
+                    >
+                      TX {shortAddr(receipt.txHash)} ↗
+                    </a>
+                  ) : (
+                    <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                      LOCAL SIMULATION · NO TX
+                    </span>
+                  )}
+                  <span
+                    className="hanko"
+                    style={{
+                      borderColor: receipt.ok ? 'var(--emerald)' : 'var(--accent)',
+                      color: receipt.ok ? 'var(--emerald)' : 'var(--accent)',
+                    }}
+                  >
+                    {receipt.ok ? '済 · OK' : '拒 · SKIP'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  onClick={() => setTab('proofs')}
+                  className="min-h-[44px] px-3 py-2 rounded-xl text-xs mono cursor-pointer"
+                  style={{ background: 'var(--bg-elev)', border: '1px solid var(--line)', color: 'var(--ink-2)' }}
+                >
+                  Sepolia Proofs
+                </button>
+                <button
+                  onClick={() => setTab('how-it-works')}
+                  className="min-h-[44px] px-3 py-2 rounded-xl text-xs mono cursor-pointer"
+                  style={{ background: 'var(--bg-elev)', border: '1px solid var(--line)', color: 'var(--ink-2)' }}
+                >
+                  How It Works
+                </button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* TAB 2: MY CLAIMS (P2 #1 & #2 Portfolio + Pending Settlement / Refund Attention States) */}
+      {tab === 'portfolio' && (
+        <section className="space-y-5">
+          {!walletAddress ? (
+            <div className="card-soft p-7 text-center max-w-xl mx-auto space-y-4">
+              <h1 className="text-xl font-semibold font-display">Connect wallet to view your claims</h1>
+              <p className="text-sm leading-relaxed" style={{ color: 'var(--ink-2)' }}>
+                Inspect ERC-721 BidPod claims owned by your address, list active bids before
+                clearing, or finalize settled claims to sweep tokens and refunds.
+              </p>
+              <button
+                onClick={onRequireWallet}
+                className="min-h-[44px] px-6 py-2.5 rounded-full text-xs sm:text-sm font-semibold cursor-pointer"
+                style={{ background: 'var(--accent)', color: '#fff' }}
+              >
+                Connect Wallet
+              </button>
+            </div>
+          ) : myClaims.length === 0 ? (
+            <div className="card-soft p-7 max-w-2xl space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h1 className="text-lg font-semibold font-display">No active claims for {shortAddr(walletAddress)}</h1>
+                <span className="text-xs mono" style={{ color: 'var(--emerald)' }}>
+                  0 pending settlement
+                </span>
+              </div>
+              <p className="text-sm leading-relaxed" style={{ color: 'var(--ink-2)' }}>
+                This wallet does not currently hold any active or awaiting-claim ERC-721 BidPods on
+                Sepolia. Browse the marketplace or test the Interactive Demo to see how listing and
+                finalization work.
+              </p>
+              <button
+                onClick={() => {
+                  setTab('market');
+                  setMode('demo');
+                }}
+                className="min-h-[44px] px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer"
+                style={{ background: 'var(--accent)', color: '#fff' }}
+              >
+                Explore Interactive Demo →
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {myClaims.map((c) => (
+                <div key={c.tokenId} className="card-soft p-5 space-y-4">
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <div className="text-xs mono" style={{ color: 'var(--muted)' }}>
+                        Claim #{c.tokenId} · {shortAddr(c.pod)}
+                      </div>
+                      <div className="text-base font-semibold font-display mt-0.5">
+                        BidPod-0{c.tokenId}
+                      </div>
+                    </div>
+                    <span
+                      className="hanko"
+                      style={{
+                        borderColor: c.state === 2 ? 'var(--amber)' : 'var(--accent)',
+                        color: c.state === 2 ? 'var(--amber)' : 'var(--accent)',
+                      }}
+                    >
+                      {c.state === 2 ? '待 · ACTION NEEDED' : c.listed ? '売 · LISTED' : '封 · OWNED'}
+                    </span>
+                  </div>
+                  <p className="text-xs" style={{ color: 'var(--ink-2)' }}>
+                    {c.state === 2
+                      ? 'This bid has exited CCA and is awaiting finalization. Call Finalize & Sweep to claim tokens and refunds.'
+                      : c.listed
+                      ? `Listed on marketplace at ${c.askEth}.`
+                      : 'Active bid locked in clearing. You can list this claim for early liquidity.'}
+                  </p>
+                  <button
+                    disabled={busyPodId === c.tokenId || wrongNetwork}
+                    onClick={() =>
+                      handleLiveWrite(c.tokenId, c.state === 2 ? 'finalize' : 'list', c.askPriceWei)
+                    }
+                    className="min-h-[44px] w-full py-2.5 rounded-xl text-xs font-semibold cursor-pointer"
+                    style={{ background: 'var(--accent)', color: '#fff' }}
+                  >
+                    {c.state === 2 ? 'Finalize & Sweep' : 'List Claim (0.0005 ETH)'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* TAB 3: PROOF & CONTRACTS (Sepolia Proofs, Contracts, Settled Pods Archive) */}
+      {tab === 'proofs' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <section className="lg:col-span-7 card-soft p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h1 className="text-base font-semibold font-display">
+                  Sepolia Execution Proofs (Auction #1)
+                </h1>
+                <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
+                  End-to-end mid-auction trade and permissionless settlement on Ethereum Sepolia
+                </p>
+              </div>
+              <span className="hanko" style={{ borderColor: 'var(--emerald)', color: 'var(--emerald)' }}>
+                済 · SETTLED
+              </span>
+            </div>
+
+            <div className="divide-y" style={{ borderColor: 'var(--line)' }}>
+              {VERIFIED_SEPOLIA_PROOFS.map((tx) => (
+                <a
+                  key={tx.hash}
+                  href={`${ETHERSCAN_BASE}/tx/${tx.hash}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[48px] py-3 flex items-center justify-between gap-3 text-xs mono transition-opacity hover:opacity-80"
+                  style={{ borderColor: 'var(--line)' }}
+                >
+                  <span className="truncate">{tx.label}</span>
+                  <span className="shrink-0" style={{ color: 'var(--emerald)' }}>
+                    #{tx.block} ↗
+                  </span>
+                </a>
+              ))}
+            </div>
+          </section>
+
+          <aside className="lg:col-span-5 space-y-4">
+            <div className="card-soft p-5 space-y-3">
+              <h2 className="text-sm font-semibold font-display">Deployed Sepolia Contracts</h2>
+              <div className="divide-y text-xs mono" style={{ borderColor: 'var(--line)' }}>
+                {[
+                  { name: 'CCABidRegistry', addr: CONTRACTS.registry },
+                  { name: 'BidPodFactory', addr: CONTRACTS.factory },
+                  { name: 'Uniswap CCA v2.1.0', addr: CONTRACTS.auction },
+                  { name: 'Demo Token', addr: CONTRACTS.demoToken },
+                ].map((item) => (
+                  <div
+                    key={item.name}
+                    className="py-2.5 flex items-center justify-between gap-2"
+                    style={{ borderColor: 'var(--line)' }}
+                  >
+                    <span style={{ color: 'var(--muted)' }}>{item.name}</span>
+                    <a
+                      href={`${ETHERSCAN_BASE}/address/${item.addr}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline"
+                      style={{ color: 'var(--ink)' }}
+                    >
+                      {shortAddr(item.addr)} ↗
+                    </a>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {historicalPods.length > 0 && (
+              <div className="card-soft p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-semibold font-display">Settled BidPods Archive</h2>
+                  <span className="text-xs mono" style={{ color: 'var(--emerald)' }}>
+                    Settled on Sepolia
+                  </span>
+                </div>
+                <div className="divide-y text-xs mono" style={{ borderColor: 'var(--line)' }}>
+                  {historicalPods.map((c) => (
+                    <div
+                      key={c.tokenId}
+                      className="py-3 flex items-center justify-between gap-2"
+                      style={{ borderColor: 'var(--line)' }}
+                    >
+                      <div>
+                        <div className="font-semibold">BidPod-0{c.tokenId}</div>
+                        <div style={{ color: 'var(--muted)' }}>{c.stateLabel}</div>
+                      </div>
+                      <a
+                        href={`${ETHERSCAN_BASE}/address/${c.pod}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-h-[44px] inline-flex items-center underline"
+                        style={{ color: 'var(--emerald)' }}
+                      >
+                        {shortAddr(c.pod)} ↗
+                      </a>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </aside>
+        </div>
+      )}
+
+      {/* TAB 4: HOW IT WORKS (Lifecycle Simulator, Deterministic Agent Pipeline & Buyer Policy) */}
+      {tab === 'how-it-works' && (
+        <div className="space-y-5">
+          {/* Lifecycle Simulator */}
+          <section className="card-soft p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h1 className="text-base font-semibold font-display">
+                  CCA Claim Lifecycle Simulator
+                </h1>
+                <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
+                  Scrub through the four stages of a wrapped BidPod claim (snapshot replay)
+                </p>
+              </div>
+              <span
+                className="text-xs mono font-semibold px-3 py-1 rounded-full"
+                style={{
+                  background: scrubber === 3 ? 'var(--amber-soft)' : 'var(--accent-soft)',
+                  color: scrubber === 3 ? 'var(--amber)' : 'var(--accent)',
+                }}
+              >
+                {phaseMeta.pill}
+              </span>
+            </div>
+
+            <input
+              id="demo-lifecycle-slider"
+              type="range"
+              min={0}
+              max={3}
+              value={scrubber}
+              aria-label="Simulate CCA auction lifecycle phase"
+              aria-valuetext={phaseMeta.pill}
+              onChange={(e) => setScrubber(Number(e.target.value))}
+              className="w-full accent-[#F03852] cursor-pointer"
+            />
+
+            <div className="grid grid-cols-3 gap-4 pt-2 border-t text-xs mono" style={{ borderColor: 'var(--line)' }}>
+              <div>
+                <div style={{ color: 'var(--muted)' }}>Phase</div>
+                <div className="text-sm font-semibold mt-0.5">{phaseMeta.phase}</div>
+              </div>
+              <div>
+                <div style={{ color: 'var(--muted)' }}>Clearing Price</div>
+                <div className="text-sm font-semibold mt-0.5">{phaseMeta.price}</div>
+              </div>
+              <div>
+                <div style={{ color: 'var(--muted)' }}>Snapshot Block (Replay)</div>
+                <div className="text-sm font-semibold mt-0.5">{phaseMeta.blk}</div>
+              </div>
+            </div>
+          </section>
+
+          {/* Deterministic Agent Pipeline */}
+          <section className="card-soft p-5 sm:p-6 flex flex-col sm:flex-row items-center justify-between gap-5">
             <div className="space-y-1 text-center sm:text-left">
-              <div className="text-xs mono uppercase tracking-widest" style={{ color: 'var(--muted)' }}>
+              <div className="text-xs mono" style={{ color: 'var(--muted)' }}>
                 Deterministic Agent Pipeline (Uniswap-Only)
               </div>
               <div className="text-sm font-medium">{PIPE_CAPTIONS[pipeIdx]}</div>
@@ -555,8 +1122,8 @@ export function AppDashboard({
                     onClick={() => setPipeIdx(i)}
                     className="min-w-[56px] min-h-[56px] pipeline-node flex flex-col items-center justify-center gap-1 cursor-pointer"
                     style={{
-                      opacity: active ? 1 : 0.34,
-                      transform: active ? 'scale(1.08)' : 'scale(1)',
+                      opacity: active ? 1 : 0.38,
+                      transform: active ? 'scale(1.06)' : 'scale(1)',
                       color: active ? 'var(--emerald)' : 'var(--ink)',
                     }}
                   >
@@ -566,410 +1133,87 @@ export function AppDashboard({
                 );
               })}
             </div>
-          </div>
+          </section>
 
-          {/* MAIN WORKSPACE GRID */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            <div className="lg:col-span-8 space-y-5">
-              {activeRail === 'proofs' ? (
-                <div className="card-soft p-5 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <div className="text-xs mono uppercase tracking-wider" style={{ color: 'var(--emerald)' }}>
-                        Verified Sepolia Execution Log
-                      </div>
-                      <div className="text-base font-semibold font-display mt-0.5">
-                        End-to-End Mid-Auction Trade &amp; Settlement Proofs
-                      </div>
-                    </div>
-                    <span className="hanko" style={{ borderColor: 'var(--emerald)', color: 'var(--emerald)' }}>
-                      済 · ON-CHAIN
-                    </span>
-                  </div>
-                  <div className="space-y-2">
-                    {VERIFIED_SEPOLIA_PROOFS.map((tx) => (
-                      <a
-                        key={tx.hash}
-                        href={`${ETHERSCAN_BASE}/tx/${tx.hash}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="min-h-[44px] p-3 rounded-xl flex items-center justify-between gap-3 text-xs mono transition-opacity hover:opacity-80"
-                        style={{ background: 'var(--bg-elev)', border: '1px solid var(--line)' }}
-                      >
-                        <span className="truncate">{tx.label}</span>
-                        <span className="shrink-0" style={{ color: 'var(--emerald)' }}>
-                          #{tx.block} ↗
-                        </span>
-                      </a>
-                    ))}
-                  </div>
-                </div>
-              ) : mode === 'sepolia' ? (
-                <>
-                  {activeListings.length === 0 ? (
-                    <div className="card-soft p-6 space-y-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="text-xs mono uppercase tracking-wider" style={{ color: 'var(--amber)' }}>
-                          {rpcError
-                            ? 'Sepolia Marketplace · RPC Unavailable'
-                            : 'Active Sepolia Marketplace · 0 Active Listings'}
-                        </div>
-                        <span className="text-xs mono" style={{ color: 'var(--muted)' }}>
-                          {snapshot ? 'totalSupply() = 0' : 'RPC offline'}
-                        </span>
-                      </div>
-                      <div className="space-y-1.5">
-                        <h2 className="text-base font-semibold font-display">
-                          {rpcError
-                            ? 'Unable to query live Sepolia listings right now.'
-                            : 'No active Sepolia auction listings right now.'}
-                        </h2>
-                        <p className="text-xs sm:text-sm leading-relaxed" style={{ color: 'var(--ink-2)' }}>
-                          {rpcError
-                            ? 'Check your network connection or click Retry Sync above. You can still explore the gas-free Interactive Demo offline.'
-                            : 'Sepolia Auction #1 has already graduated and all ERC-721 claims have been finalized and burned. You can try the gas-free Interactive Demo or inspect the historical settled pods below.'}
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap gap-2.5 pt-1">
-                        <button
-                          onClick={() => setMode('demo')}
-                          className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer"
-                          style={{ background: 'var(--accent)', color: '#fff' }}
-                        >
-                          Switch to Interactive Demo →
-                        </button>
-                        <button
-                          onClick={() => setActiveRail('proofs')}
-                          className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer"
-                          style={{ background: 'var(--bg-elev)', border: '1px solid var(--line-hi)', color: 'var(--ink)' }}
-                        >
-                          View 6 Verified Etherscan Proofs
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      <div className="text-xs mono uppercase tracking-wider" style={{ color: 'var(--accent)' }}>
-                        Active Sepolia Listings ({activeListings.length})
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        {activeListings.map((c) => (
-                          <div key={c.tokenId} className="card-soft p-5 flex gap-3.5">
-                            <div className="flex flex-col justify-between items-center py-0.5 text-[10px] mono select-none" style={{ color: 'var(--muted)' }}>
-                              <span>0{c.tokenId}</span>
-                              <div className="w-px flex-1 my-1.5" style={{ background: 'var(--line-hi)' }} />
-                              <span className="serif-jp">祠</span>
-                            </div>
-                            <div className="flex-1 space-y-4">
-                              <div className="flex items-start justify-between gap-2">
-                                <div>
-                                  <div className="text-[11px] mono" style={{ color: 'var(--muted)' }}>LIVE ERC-721 · #0{c.tokenId}</div>
-                                  <div className="text-base font-semibold font-display mt-0.5">BidPod-0{c.tokenId}</div>
-                                </div>
-                                <span className="hanko">{c.listed ? '売 · LISTED' : '封 · ACTIVE'}</span>
-                              </div>
-                              <div className="grid grid-cols-2 gap-2 py-2.5 border-y text-xs mono" style={{ borderColor: 'var(--line)' }}>
-                                <div><div style={{ color: 'var(--muted)' }}>POD</div><div className="font-semibold mt-0.5">{shortAddr(c.pod)}</div></div>
-                                <div><div style={{ color: 'var(--muted)' }}>ASK</div><div className="font-semibold mt-0.5" style={{ color: 'var(--accent)' }}>{c.askEth}</div></div>
-                              </div>
-                              <button
-                                disabled={busyPodId === c.tokenId || wrongNetwork}
-                                onClick={() => handleLiveWrite(c.tokenId, c.state === 2 ? 'finalize' : c.listed ? 'buyBidClaim' : 'list', c.askPriceWei)}
-                                className="min-h-[44px] w-full py-2.5 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50"
-                                style={{ background: 'var(--accent)', color: '#fff' }}
-                              >
-                                {busyPodId === c.tokenId ? 'Waiting Signature...' : c.state === 2 ? 'Finalize & Sweep' : c.listed ? `Buy Claim (${c.askEth})` : 'List Claim (0.0005 ETH)'}
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {historicalPods.length > 0 && (
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between text-xs mono">
-                        <span className="uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
-                          Historical Settled Pods · Sepolia Auction #1 ({historicalPods.length})
-                        </span>
-                        <span style={{ color: 'var(--emerald)' }}>Archive · Read-Only</span>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        {historicalPods.map((c) => (
-                          <div key={c.tokenId} className="card-soft p-5 flex gap-3.5">
-                            <div className="flex flex-col justify-between items-center py-0.5 text-[10px] mono select-none" style={{ color: 'var(--muted)' }}>
-                              <span>0{c.tokenId}</span>
-                              <div className="w-px flex-1 my-1.5" style={{ background: 'var(--line-hi)' }} />
-                              <span className="serif-jp" title="祠 (Hokora) — Shrine Vault">祠</span>
-                            </div>
-                            <div className="flex-1 space-y-4">
-                              <div className="flex items-start justify-between gap-2">
-                                <div>
-                                  <div className="text-[11px] mono" style={{ color: 'var(--muted)' }}>
-                                    HISTORICAL PROOF · #0{c.tokenId}
-                                  </div>
-                                  <div className="text-base font-semibold font-display mt-0.5">
-                                    BidPod-0{c.tokenId}
-                                  </div>
-                                </div>
-                                <span
-                                  className="hanko"
-                                  title="済 (Sumi) — Finalized & burned on Sepolia"
-                                  style={{ borderColor: 'var(--emerald)', color: 'var(--emerald)' }}
-                                >
-                                  済 · SETTLED
-                                </span>
-                              </div>
-                              <div className="grid grid-cols-2 gap-2 py-2.5 border-y text-xs mono" style={{ borderColor: 'var(--line)' }}>
-                                <div>
-                                  <div style={{ color: 'var(--muted)' }}>POD</div>
-                                  <a
-                                    href={`${ETHERSCAN_BASE}/address/${c.pod}`}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="font-semibold mt-0.5 block underline"
-                                  >
-                                    {shortAddr(c.pod)}
-                                  </a>
-                                </div>
-                                <div>
-                                  <div style={{ color: 'var(--muted)' }}>STATUS</div>
-                                  <div className="font-semibold mt-0.5" style={{ color: 'var(--emerald)' }}>
-                                    {c.stateLabel}
-                                  </div>
-                                </div>
-                              </div>
-                              <a
-                                href={`${ETHERSCAN_BASE}/address/${c.pod}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="min-h-[44px] w-full py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-2"
-                                style={{ background: 'var(--emerald-soft)', color: 'var(--emerald)' }}
-                              >
-                                Verify Pod on Etherscan ↗
-                              </a>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between text-xs mono">
-                    <span className="uppercase tracking-wider" style={{ color: 'var(--accent)' }}>
-                      Interactive Demo Specimens (Simulated · Gas-Free)
-                    </span>
-                    <span style={{ color: 'var(--muted)' }}>No wallet required</span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {demoPods.map((p) => (
-                      <div key={p.id} className="card-soft p-5 flex gap-3.5">
-                        <div className="flex flex-col justify-between items-center py-0.5 text-[10px] mono select-none" style={{ color: 'var(--muted)' }}>
-                          <span>0{p.id}</span>
-                          <div className="w-px flex-1 my-1.5" style={{ background: 'var(--line-hi)' }} />
-                          <span className="serif-jp">祠</span>
-                        </div>
-                        <div className="flex-1 space-y-4">
-                          <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <div className="text-[11px] mono" style={{ color: 'var(--muted)' }}>
-                                DEMO SPECIMEN · #0{p.id}
-                              </div>
-                              <div className="text-base font-semibold font-display mt-0.5">{p.title}</div>
-                            </div>
-                            <span
-                              className="hanko"
-                              style={{
-                                borderColor: p.done ? 'var(--emerald)' : 'var(--accent)',
-                                color: p.done ? 'var(--emerald)' : 'var(--accent)',
-                              }}
-                            >
-                              {p.seal}
-                            </span>
-                          </div>
-                          <div className="grid grid-cols-2 gap-2 py-2.5 border-y text-xs mono" style={{ borderColor: 'var(--line)' }}>
-                            <div><div style={{ color: 'var(--muted)' }}>LOCKED</div><div className="font-semibold mt-0.5">{p.locked}</div></div>
-                            <div><div style={{ color: 'var(--muted)' }}>DEMO ASK</div><div className="font-semibold mt-0.5" style={{ color: 'var(--accent)' }}>{p.ask}</div></div>
-                          </div>
-                          <button
-                            disabled={Boolean(p.done) || busyPodId === p.id}
-                            onClick={() => handleDemoAction(p)}
-                            className="min-h-[44px] w-full py-2.5 rounded-xl text-xs font-semibold cursor-pointer flex items-center justify-center gap-2 transition-all"
-                            style={{
-                              background: p.done ? 'var(--emerald-soft)' : 'var(--bg-elev)',
-                              color: p.done ? 'var(--emerald)' : 'var(--ink)',
-                            }}
-                          >
-                            {busyPodId === p.id ? (
-                              <>
-                                <svg className="dash-spinner" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                                  <circle cx="12" cy="12" r="9" strokeDasharray="36 20" />
-                                </svg>
-                                <span>Simulating...</span>
-                              </>
-                            ) : p.done ? (
-                              <span>✓ Simulated</span>
-                            ) : (
-                              <span>{p.action}</span>
-                            )}
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* LOCAL BUYER POLICY SIMULATOR (Honest Uniswap-Only EOA Cap — QA High #1) */}
-              {activeRail !== 'proofs' && (
-                <div className="card-soft p-5 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <div className="text-xs mono uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
-                        Buyer Agent Policy Simulator · Local EOA Cap (0.0005 ETH)
-                      </div>
-                      <div className="text-sm font-semibold font-display mt-0.5">
-                        Preview Local Pre-Sign Budget Guard (No On-Chain Tx)
-                      </div>
-                    </div>
-                    <span
-                      className="hanko"
-                      style={{
-                        borderColor: policyAllow ? 'var(--emerald)' : 'var(--accent)',
-                        color: policyAllow ? 'var(--emerald)' : 'var(--accent)',
-                      }}
-                    >
-                      {policyAllow ? '許 · IN CAP' : '拒 · SKIPPED'}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap gap-2 text-xs mono">
-                    <button
-                      aria-pressed={policyAllow}
-                      onClick={() => {
-                        setPolicyAllow(true);
-                        pushReceipt({
-                          token: '#01',
-                          action: 'buyBidClaim (local check)',
-                          amount: '0.0004 ETH',
-                          status: 'SIMULATED PASS',
-                          source: 'LOCAL POLICY',
-                          ok: true,
-                          isSimulated: true,
-                          txHash: null,
-                        });
-                      }}
-                      className="min-h-[44px] px-4 py-2 rounded-xl cursor-pointer"
-                      style={{ background: 'var(--emerald-soft)', color: 'var(--emerald)' }}
-                    >
-                      Simulate 0.0004 ETH → Allow
-                    </button>
-                    <button
-                      aria-pressed={!policyAllow}
-                      onClick={() => {
-                        setPolicyAllow(false);
-                        pushReceipt({
-                          token: '#02',
-                          action: 'buyBidClaim (over cap)',
-                          amount: '0.0012 ETH',
-                          status: 'BLOCKED LOCALLY',
-                          source: 'LOCAL POLICY',
-                          ok: false,
-                          isSimulated: true,
-                          txHash: null,
-                        });
-                      }}
-                      className="min-h-[44px] px-4 py-2 rounded-xl cursor-pointer"
-                      style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
-                    >
-                      Simulate 0.0012 ETH → Skip
-                    </button>
-                  </div>
-                  <div
-                    className="p-3 rounded-xl text-xs mono leading-relaxed"
-                    style={{
-                      background: 'var(--bg-elev)',
-                      color: policyAllow ? 'var(--emerald)' : 'var(--accent)',
-                    }}
-                  >
-                    {policyAllow
-                      ? 'LOCAL SIMULATION PASS · Ask 0.0004 ETH is within the 0.0005 ETH plain-EOA buyer budget cap. Eligible to sign buyBidClaim().'
-                      : 'LOCAL SIMULATION BLOCKED · Ask 0.0012 ETH exceeds 0.0005 ETH local cap. Buyer Agent skips listing without signing any transaction.'}
-                  </div>
-                </div>
-              )}
+          {/* Local Buyer Policy Simulator */}
+          <section className="card-soft p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold font-display">
+                  Buyer Agent Local Budget Cap (0.0005 ETH)
+                </h2>
+                <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
+                  Preview local pre-sign budget enforcement (no on-chain transaction)
+                </p>
+              </div>
+              <span
+                className="hanko"
+                style={{
+                  borderColor: policyAllow ? 'var(--emerald)' : 'var(--accent)',
+                  color: policyAllow ? 'var(--emerald)' : 'var(--accent)',
+                }}
+              >
+                {policyAllow ? '許 · IN CAP' : '拒 · SKIPPED'}
+              </span>
             </div>
 
-            {/* RIGHT: EXECUTION RECEIPT (Never links simulated actions to real Sepolia txs — QA Medium #3) */}
-            <div className="lg:col-span-4 card-soft p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="text-xs mono uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
-                  Execution Receipt
-                </span>
-                <span
-                  className="w-2 h-2 rounded-full"
-                  style={{ background: receipt.isSimulated ? 'var(--amber)' : 'var(--emerald)' }}
-                />
-              </div>
-
-              <div
-                key={receiptKey}
-                className="rounded-xl p-4 space-y-3 mono text-xs receipt-print"
-                style={{ background: 'var(--bg-elev)', border: '1px dashed var(--line-hi)' }}
-              >
-                <div className="flex items-center justify-between pb-2.5 border-b" style={{ borderColor: 'var(--line)' }}>
-                  <span className="font-semibold tracking-widest">HOKORA · 祠</span>
-                  <span style={{ color: receipt.ok ? 'var(--emerald)' : 'var(--accent)' }}>
-                    {receipt.status}
-                  </span>
-                </div>
-                <div className="space-y-1.5">
-                  <div className="flex justify-between"><span style={{ color: 'var(--muted)' }}>TOKEN ID</span><span>{receipt.token}</span></div>
-                  <div className="flex justify-between"><span style={{ color: 'var(--muted)' }}>ACTION</span><span>{receipt.action}</span></div>
-                  <div className="flex justify-between"><span style={{ color: 'var(--muted)' }}>AMOUNT</span><span>{receipt.amount}</span></div>
-                  <div className="flex justify-between"><span style={{ color: 'var(--muted)' }}>SOURCE</span><span style={{ color: receipt.ok ? 'var(--emerald)' : 'var(--accent)' }}>{receipt.source}</span></div>
-                </div>
-                <div className="pt-2.5 border-t flex items-center justify-between gap-2" style={{ borderColor: 'var(--line)' }}>
-                  {!receipt.isSimulated && receipt.txHash ? (
-                    <a
-                      href={`${ETHERSCAN_BASE}/tx/${receipt.txHash}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[10px] underline"
-                      style={{ color: 'var(--muted)' }}
-                    >
-                      TX {shortAddr(receipt.txHash)} ↗
-                    </a>
-                  ) : (
-                    <span className="text-[10px]" style={{ color: 'var(--muted)' }}>
-                      LOCAL SIMULATION · NO TX
-                    </span>
-                  )}
-                  <span
-                    className="hanko"
-                    style={{
-                      borderColor: receipt.ok ? 'var(--emerald)' : 'var(--accent)',
-                      color: receipt.ok ? 'var(--emerald)' : 'var(--accent)',
-                    }}
-                  >
-                    {receipt.ok ? '済 · OK' : '拒 · SKIP'}
-                  </span>
-                </div>
-              </div>
-
+            <div className="flex flex-wrap gap-2.5 text-xs mono">
               <button
-                onClick={() => setActiveRail(activeRail === 'proofs' ? 'market' : 'proofs')}
-                className="min-h-[44px] w-full py-2.5 rounded-xl text-xs mono cursor-pointer"
-                style={{ background: 'var(--bg-elev)', border: '1px solid var(--line)', color: 'var(--ink-2)' }}
+                aria-pressed={policyAllow}
+                onClick={() => {
+                  setPolicyAllow(true);
+                  pushReceipt({
+                    token: '#01',
+                    action: 'buyBidClaim (local check)',
+                    amount: '0.0004 ETH',
+                    status: 'Simulated Pass',
+                    source: 'LOCAL POLICY',
+                    ok: true,
+                    isSimulated: true,
+                    txHash: null,
+                  });
+                }}
+                className="min-h-[44px] px-4 py-2 rounded-xl cursor-pointer"
+                style={{ background: 'var(--emerald-soft)', color: 'var(--emerald)' }}
               >
-                {activeRail === 'proofs' ? '← Back to Marketplace' : 'View All 6 Sepolia Proofs →'}
+                Simulate 0.0004 ETH → Allow
+              </button>
+              <button
+                aria-pressed={!policyAllow}
+                onClick={() => {
+                  setPolicyAllow(false);
+                  pushReceipt({
+                    token: '#02',
+                    action: 'buyBidClaim (over cap)',
+                    amount: '0.0012 ETH',
+                    status: 'Blocked Locally',
+                    source: 'LOCAL POLICY',
+                    ok: false,
+                    isSimulated: true,
+                    txHash: null,
+                  });
+                }}
+                className="min-h-[44px] px-4 py-2 rounded-xl cursor-pointer"
+                style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+              >
+                Simulate 0.0012 ETH → Skip
               </button>
             </div>
-          </div>
+
+            <div
+              className="p-3.5 rounded-xl text-xs mono leading-relaxed"
+              style={{
+                background: 'var(--bg-elev)',
+                color: policyAllow ? 'var(--emerald)' : 'var(--accent)',
+              }}
+            >
+              {policyAllow
+                ? 'LOCAL SIMULATION PASS · Ask 0.0004 ETH is within the 0.0005 ETH plain-EOA buyer cap. Eligible to sign buyBidClaim().'
+                : 'LOCAL SIMULATION BLOCKED · Ask 0.0012 ETH exceeds 0.0005 ETH local cap. Buyer Agent skips listing without signing any transaction.'}
+            </div>
+          </section>
         </div>
-      </div>
+      )}
     </main>
   );
 }

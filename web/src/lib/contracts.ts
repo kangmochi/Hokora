@@ -126,9 +126,74 @@ export interface LiveClaimRecord {
   state: number;
   stateLabel: string;
   seller: Address;
+  owner: Address | null;
   cachedTokensFilled: bigint;
   bidId: bigint;
 }
+
+export interface ActivityEvent {
+  id: string;
+  action: 'Created' | 'Listed' | 'Purchased' | 'Exited' | 'Finalized';
+  podLabel: string;
+  amount: string;
+  actor: string;
+  block: string;
+  source: 'sepolia' | 'demo';
+  txHash: string | null;
+}
+
+export const SEPOLIA_ACTIVITY_EVENTS: ActivityEvent[] = [
+  {
+    id: 'sep-6',
+    action: 'Finalized',
+    podLabel: 'BidPod #01',
+    amount: 'Full Sweep',
+    actor: 'Settlement Agent',
+    block: '#12,267,518',
+    source: 'sepolia',
+    txHash: '0xf95e8a8a6241502ea8ee981d004e9bca042f7c3c0ec1b9a3ca9d9200c5aa21e4',
+  },
+  {
+    id: 'sep-5',
+    action: 'Exited',
+    podLabel: 'BidPod #01',
+    amount: 'CCA v2.1.0',
+    actor: 'Settlement Agent',
+    block: '#12,267,516',
+    source: 'sepolia',
+    txHash: '0x5548e9bf59888e5c7d8500873a62686f52bcec7fe338077b74898b463783bb22',
+  },
+  {
+    id: 'sep-4',
+    action: 'Purchased',
+    podLabel: 'BidPod #01',
+    amount: '0.0004 ETH',
+    actor: 'Buyer EOA',
+    block: '#12,267,473',
+    source: 'sepolia',
+    txHash: '0x1640ec84f83c4b97aaf1d44a5b979e8115c3ccd4803917528ec33024f936b717',
+  },
+  {
+    id: 'sep-3',
+    action: 'Listed',
+    podLabel: 'BidPod #01',
+    amount: '0.0004 ETH',
+    actor: 'Seller EOA',
+    block: '#12,267,471',
+    source: 'sepolia',
+    txHash: '0xfb82e76de55ccda6c8ca97bc93c2a6b96a62795381345dced670c1f5b7505c7a',
+  },
+  {
+    id: 'sep-2',
+    action: 'Created',
+    podLabel: 'BidPod #01',
+    amount: '0.0010 ETH',
+    actor: 'Seller EOA',
+    block: '#12,267,453',
+    source: 'sepolia',
+    txHash: '0x81fbc8c3886693767d1a31a5779cecb1d30b7aac28aabf8f78e870c9ebe693d7',
+  },
+];
 
 export interface LiveProtocolSnapshot {
   blockNumber: bigint;
@@ -208,6 +273,7 @@ export async function fetchProtocolSnapshot(): Promise<LiveProtocolSnapshot> {
 
     let cachedTokensFilled = 0n;
     let bidId = 0n;
+    let owner: Address | null = null;
     try {
       [cachedTokensFilled, bidId] = await Promise.all([
         publicClient.readContract({ address: pod, abi: POD_ABI, functionName: 'cachedTokensFilled' }),
@@ -215,6 +281,19 @@ export async function fetchProtocolSnapshot(): Promise<LiveProtocolSnapshot> {
       ]);
     } catch {
       // ignore if pod view unavailable
+    }
+
+    if (state === 1 || state === 2) {
+      try {
+        owner = await publicClient.readContract({
+          address: CONTRACTS.registry,
+          abi: REGISTRY_ABI,
+          functionName: 'ownerOf',
+          args: [BigInt(i)],
+        });
+      } catch {
+        owner = null;
+      }
     }
 
     claims.push({
@@ -226,6 +305,7 @@ export async function fetchProtocolSnapshot(): Promise<LiveProtocolSnapshot> {
       state,
       stateLabel: CLAIM_STATE_LABELS[state] ?? 'Unknown',
       seller,
+      owner,
       cachedTokensFilled,
       bidId,
     });
