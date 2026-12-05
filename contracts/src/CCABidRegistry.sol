@@ -214,6 +214,7 @@ contract CCABidRegistry is ERC721Minimal {
 
         c.state = ClaimState.ExitedAwaitingClaim;
         c.listed = false;
+        c.askPrice = 0;
         c.seller = address(0);
 
         BidPod(payable(c.pod)).exit(lastFullyFilledCheckpointBlock, outbidBlock);
@@ -248,6 +249,7 @@ contract CCABidRegistry is ERC721Minimal {
         address holder = ownerOf(tokenId);
         c.state = ClaimState.Refunded;
         c.listed = false;
+        c.askPrice = 0;
         c.seller = address(0);
 
         BidPod(payable(c.pod)).exit(0, 0);
@@ -276,7 +278,11 @@ contract CCABidRegistry is ERC721Minimal {
         }
     }
 
-    // NOTE: no _beforeTokenTransfer hook. Reentrancy is handled by `nonReentrant` on every
-    // state-changing entrypoint; blocking transfers from inside the hook would also block the
-    // registry's own atomic transfer in `buyBidClaim`.
+    function _beforeTokenTransfer(address from, address to, uint256 tokenId) internal override {
+        Claim storage c = claims[tokenId];
+        c.listed = false;
+        c.askPrice = 0;
+        c.seller = address(0);
+        super._beforeTokenTransfer(from, to, tokenId);
+    }
 }

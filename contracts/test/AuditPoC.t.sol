@@ -69,6 +69,10 @@ contract AuditPoCTest is Test {
         (,,, st,) = registry.claims(id);
     }
 
+    function _listing(uint256 id) internal view returns (bool listed, uint256 askPrice, address listedSeller) {
+        (, askPrice, listed,, listedSeller) = registry.claims(id);
+    }
+
     // ================================================================ C1 — ERC20 currency path
 
     /// @notice The pod must fund Permit2 and approve the CCA before an ERC20 bid is pulled.
@@ -272,27 +276,34 @@ contract AuditPoCTest is Test {
 
     // ================================================================ C5 — stale listing revival
 
-    function test_C5_staleListingRevivesAfterRoundTrip() public {
+    function test_C5_listingClearedAfterRoundTrip() public {
         (uint256 tokenId,,) = _createClaim(seller, 20 ether);
         vm.prank(seller);
         registry.list(tokenId, 3 ether);
 
         vm.prank(seller);
         registry.transferFrom(seller, alt, tokenId);
-        // the interim owner cannot list: the old listing still occupies the slot
-        vm.prank(alt);
-        vm.expectRevert(CCABidRegistry.ClaimAlreadyListed.selector);
-        registry.list(tokenId, 50 ether);
+        (bool listed, uint256 askPrice, address listedSeller) = _listing(tokenId);
+        assertFalse(listed, "listing cleared on transfer");
+        assertEq(askPrice, 0, "ask cleared on transfer");
+        assertEq(listedSeller, address(0), "seller cleared on transfer");
 
+        vm.prank(alt);
+        registry.list(tokenId, 50 ether);
         vm.prank(alt);
         registry.transferFrom(alt, seller, tokenId);
 
-        // no new list() — the old 3 ETH listing is live again
-        uint256 before = seller.balance;
         vm.deal(buyer, 3 ether);
         vm.prank(buyer);
+        vm.expectRevert(CCABidRegistry.ClaimNotListed.selector);
         registry.buyBidClaim{value: 3 ether}(tokenId, 3 ether);
-        assertEq(registry.ownerOf(tokenId), buyer, "bought via revived stale listing");
+
+        vm.prank(seller);
+        registry.list(tokenId, 3 ether);
+        uint256 before = seller.balance;
+        vm.prank(buyer);
+        registry.buyBidClaim{value: 3 ether}(tokenId, 3 ether);
+        assertEq(registry.ownerOf(tokenId), buyer, "fresh listing still buys");
         assertEq(seller.balance - before, 3 ether);
     }
 

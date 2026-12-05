@@ -420,7 +420,7 @@ contract HokoraCoreTest is Test {
 
         vm.deal(buyer, 3 ether);
         vm.prank(buyer);
-        vm.expectRevert(CCABidRegistry.ListingSuperseded.selector);
+        vm.expectRevert(CCABidRegistry.ClaimNotListed.selector);
         registry.buyBidClaim{value: 3 ether}(1, 3 ether);
 
         assertEq(registry.ownerOf(1), latecomer, "ownership unchanged");
