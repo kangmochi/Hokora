@@ -7,6 +7,7 @@ import {DeployPermit2} from "permit2/test/utils/DeployPermit2.sol";
 import {CCABidVaultFactory} from "../src/CCABidVaultFactory.sol";
 import {CCABidRegistry} from "../src/CCABidRegistry.sol";
 import {BidPod} from "../src/BidPod.sol";
+import {ERC721Minimal} from "../src/ERC721Minimal.sol";
 import {ICCA} from "../src/interfaces/ICCA.sol";
 
 /// @title Audit PoCs for Hokora (local, offline).
@@ -224,38 +225,49 @@ contract AuditPoCTest is Test {
 
     // ================================================================ C4 — safeTransferFrom receiver check
 
-    function test_C4_safeTransfer_toStandardReceiver_reverts() public {
+    function test_C4_safeTransfer_toStandardReceiver_succeeds() public {
         (uint256 tokenId,,) = _createClaim(seller, 1 ether);
         StandardReceiver r = new StandardReceiver();
-        vm.prank(seller);
-        vm.expectRevert(); // abi.decode(0x150b7a02..., (bool)) fails bool validation
-        registry.safeTransferFrom(seller, address(r), tokenId);
-        vm.prank(seller);
-        vm.expectRevert();
-        registry.safeTransferFrom(seller, address(r), tokenId, hex"01");
-        assertEq(registry.ownerOf(tokenId), seller);
 
-        // a plain transferFrom to the same receiver works, proving only the hook check is broken
         vm.prank(seller);
-        registry.transferFrom(seller, address(r), tokenId);
+        registry.safeTransferFrom(seller, address(r), tokenId);
+        assertEq(registry.ownerOf(tokenId), address(r));
+
+        vm.prank(address(r));
+        registry.safeTransferFrom(address(r), seller, tokenId);
+        vm.prank(seller);
+        registry.safeTransferFrom(seller, address(r), tokenId, hex"01");
+        assertEq(registry.ownerOf(tokenId), address(r), "both overloads accept the ERC-721 selector");
+    }
+
+    function test_C4_safeTransfer_toStatefulReceiver_succeeds() public {
+        (uint256 tokenId,,) = _createClaim(seller, 1 ether);
+        StatefulReceiver r = new StatefulReceiver();
+
+        vm.prank(seller);
+        registry.safeTransferFrom(seller, address(r), tokenId, hex"01");
+        assertEq(r.received(), 1, "receiver hook may write state");
         assertEq(registry.ownerOf(tokenId), address(r));
     }
 
-    function test_C4_safeTransfer_toStatefulReceiver_reverts() public {
-        // A receiver that records the deposit (writes state) can never be called via staticcall.
-        (uint256 tokenId,,) = _createClaim(seller, 1 ether);
-        StatefulReceiver r = new StatefulReceiver();
-        vm.prank(seller);
-        vm.expectRevert(bytes4(keccak256("InvalidReceiver()")));
-        registry.safeTransferFrom(seller, address(r), tokenId);
-    }
-
-    function test_C4_safeTransfer_toNonReceiverWithFallback_succeeds() public {
+    function test_C4_safeTransfer_toNonReceiverWithFallback_reverts() public {
         (uint256 tokenId,,) = _createClaim(seller, 1 ether);
         SilentFallback sink = new SilentFallback();
+
         vm.prank(seller);
-        registry.safeTransferFrom(seller, address(sink), tokenId); // ERC-721 requires a revert here
-        assertEq(registry.ownerOf(tokenId), address(sink), "claim stuck in a contract that cannot move it");
+        vm.expectRevert(ERC721Minimal.InvalidReceiver.selector);
+        registry.safeTransferFrom(seller, address(sink), tokenId);
+        assertEq(registry.ownerOf(tokenId), seller, "failed hook rolls back the transfer");
+    }
+
+    function test_C4_safeTransfer_toWrongReturnReceiver_reverts() public {
+        (uint256 tokenId,,) = _createClaim(seller, 1 ether);
+        WrongReturnReceiver r = new WrongReturnReceiver();
+
+        vm.prank(seller);
+        vm.expectRevert(ERC721Minimal.InvalidReceiver.selector);
+        registry.safeTransferFrom(seller, address(r), tokenId);
+        assertEq(registry.ownerOf(tokenId), seller);
     }
 
     // ================================================================ C5 — stale listing revival
@@ -649,4 +661,10 @@ contract StatefulReceiver {
 
 contract SilentFallback {
     fallback() external {}
+}
+
+contract WrongReturnReceiver {
+    function onERC721Received(address, address, uint256, bytes calldata) external pure returns (bytes4) {
+        return 0xdeadbeef;
+    }
 }

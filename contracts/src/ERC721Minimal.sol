@@ -91,21 +91,12 @@ abstract contract ERC721Minimal {
 
     function safeTransferFrom(address from, address to, uint256 tokenId) public {
         transferFrom(from, to, tokenId);
-        if (to.code.length != 0) {
-            // ERC-721 receiver check, kept minimal (no reentrancy surface: token already moved)
-            (bool ok, bytes memory ret) =
-                to.staticcall(abi.encodeWithSelector(0x150b7a02, msg.sender, from, tokenId, ""));
-            if (!ok || (ret.length != 0 && !abi.decode(ret, (bool)))) revert InvalidReceiver();
-        }
+        _checkOnERC721Received(to, from, tokenId, "");
     }
 
     function safeTransferFrom(address from, address to, uint256 tokenId, bytes calldata data) external {
         transferFrom(from, to, tokenId);
-        if (to.code.length != 0) {
-            (bool ok, bytes memory ret) =
-                to.staticcall(abi.encodeWithSelector(0x150b7a02, msg.sender, from, tokenId, data));
-            if (!ok || (ret.length != 0 && !abi.decode(ret, (bool)))) revert InvalidReceiver();
-        }
+        _checkOnERC721Received(to, from, tokenId, data);
     }
 
     function supportsInterface(bytes4 interfaceId) external pure returns (bool) {
@@ -114,6 +105,14 @@ abstract contract ERC721Minimal {
     }
 
     // ---------------------------------------------------------------- hooks / internals
+
+    function _checkOnERC721Received(address to, address from, uint256 tokenId, bytes memory data) internal {
+        if (to.code.length == 0) return;
+        (bool ok, bytes memory ret) =
+            to.call(abi.encodeWithSelector(0x150b7a02, msg.sender, from, tokenId, data));
+        if (!ok || ret.length != 32 || bytes4(ret) != 0x150b7a02) revert InvalidReceiver();
+    }
+
     function _beforeTokenTransfer(address from, address to, uint256 tokenId) internal virtual {}
 
     /// @dev Internal transfer used by the registry; caller is responsible for authorization.
