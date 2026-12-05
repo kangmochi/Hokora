@@ -94,7 +94,7 @@ Full machine-readable record with all 19 transaction hashes, block numbers, and 
 | Layer | Technologies |
 |---|---|
 | Smart contracts | Solidity 0.8.26, Foundry, canonical Uniswap CCA v2.1.0 |
-| Contract tests | 19 Sepolia fork tests with griefing and edge-case coverage |
+| Contract tests | 20 Sepolia fork tests with griefing and edge-case coverage |
 | Agents | TypeScript, viem, deterministic EOA signing |
 | Web app | React 19, TypeScript, Vite, Tailwind CSS |
 | Deployment | Ethereum Sepolia, Vercel |
@@ -110,7 +110,7 @@ cd Hokora
 # Install pinned Foundry libraries and submodules
 bash install.sh
 
-# 19/19 fork tests
+# 20/20 fork tests
 export SEPOLIA_RPC_URL=https://sepolia.gateway.tenderly.co
 cd contracts
 forge test --match-path test/HokoraCore.t.sol --fork-url "$SEPOLIA_RPC_URL"
@@ -142,7 +142,7 @@ The web app reads deployment defaults from `web/.env.example`. Copy it to `.env.
 ```text
 contracts/          Foundry workspace and canonical CCA v2.1.0 dependency
   src/              CCABidRegistry, BidPod, CCABidVaultFactory, ERC721Minimal
-  test/             19 fork tests, including griefing and stale-listing cases
+  test/             20 fork tests, including griefing and stale-listing cases
   script/           Deploy.s.sol + Smoke.s.sol
 agents/             Deterministic seller / buyer / settlement agents + E2E fixture
 web/                React + Vite dashboard and landing page

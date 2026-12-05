@@ -70,8 +70,8 @@ contract AuditPoCTest is Test {
 
     // ================================================================ C1 — ERC20 currency path
 
-    /// @notice CCA ERC20 pull logic + real Permit2 bytecode: an ERC20-currency registry can never bid.
-    function test_C1_erc20CreatePodAndBid_reverts_withRealPermit2() public {
+    /// @notice The pod must fund Permit2 and approve the CCA before an ERC20 bid is pulled.
+    function test_C1_erc20CreatePodAndBid_succeeds_withRealPermit2() public {
         new DeployPermit2().deployPermit2();
         assertGt(PERMIT2.code.length, 0, "permit2 etched");
 
@@ -85,20 +85,18 @@ contract AuditPoCTest is Test {
         usdc.mint(seller, 2 * uint256(amount));
         vm.startPrank(seller);
         usdc.approve(address(r), amount);
-        // The seller grants every Permit2 approval they can. It doesn't help: CCA pulls from msg.sender = pod.
-        usdc.approve(PERMIT2, type(uint256).max);
-        IPermit2Approve(PERMIT2).approve(address(usdc), address(ercAuction), type(uint160).max, type(uint48).max);
-        vm.expectRevert(bytes4(0x7939f424)); // solady SafeTransferLib.TransferFromFailed()
-        r.createPodAndBid(address(ercAuction), P2, amount, "");
+        (uint256 tokenId, address pod, uint256 bidId) = r.createPodAndBid(address(ercAuction), P2, amount, "");
         vm.stopPrank();
 
-        // control: the identical bid placed directly by a Permit2-approved bidder succeeds
-        vm.prank(seller);
-        uint256 bidId = ercAuction.submitBid(P2, amount, seller, "");
-        assertEq(ercAuction.bids(bidId).owner, seller, "direct permit2 bid works");
-        assertEq(usdc.balanceOf(address(ercAuction)), amount);
-        // and the pod's plain ERC20 approve() is never consulted by Permit2
-        assertEq(usdc.allowance(address(r), address(ercAuction)), 0);
+        assertEq(r.ownerOf(tokenId), seller);
+        assertEq(BidPod(payable(pod)).cca(), address(ercAuction));
+        assertEq(ercAuction.bids(bidId).owner, pod, "pod owns the CCA bid");
+        assertEq(usdc.balanceOf(seller), amount, "seller funded one bid");
+        assertEq(usdc.balanceOf(address(ercAuction)), amount, "CCA received currency");
+        assertEq(usdc.balanceOf(pod), 0, "pod emptied");
+        assertEq(usdc.allowance(pod, PERMIT2), 0, "token approval consumed");
+        (uint160 allowed,,) = IPermit2Approve(PERMIT2).allowance(pod, address(usdc), address(ercAuction));
+        assertEq(allowed, 0, "Permit2 allowance consumed");
     }
 
     /// @notice Same on a chain without Permit2 (solady treats a code-less PERMIT2 as failure).
@@ -112,9 +110,31 @@ contract AuditPoCTest is Test {
         usdc.mint(seller, 1e18);
         vm.startPrank(seller);
         usdc.approve(address(r), 1e18);
-        vm.expectRevert(bytes4(0x7939f424));
+        vm.expectRevert();
         r.createPodAndBid(address(ercAuction), P2, 1e18, "");
         vm.stopPrank();
+    }
+
+    /// @notice No-return ERC20 currency must work through both Permit2 and the refund path.
+    function test_C1_noReturnERC20Currency_refundsSuccessfully() public {
+        new DeployPermit2().deployPermit2();
+        NoReturnToken nrt = new NoReturnToken();
+        MockCCA ercAuction = _newAuction(address(token), address(nrt));
+        CCABidVaultFactory ercFactory = new CCABidVaultFactory(address(nrt));
+        CCABidRegistry r = CCABidRegistry(payable(ercFactory.REGISTRY()));
+        ercFactory.setAuctionAllowed(address(ercAuction), true);
+
+        uint128 amount = 10 ether;
+        nrt.mint(seller, amount);
+        vm.startPrank(seller);
+        nrt.approve(address(r), amount);
+        (uint256 tokenId, address pod,) = r.createPodAndBid(address(ercAuction), P2, amount, "");
+        vm.stopPrank();
+
+        vm.roll(ercAuction.endBlock());
+        assertEq(r.withdraw(tokenId), amount);
+        assertEq(nrt.balanceOf(seller), amount, "no-return currency refunded");
+        assertEq(nrt.balanceOf(pod), 0, "pod emptied");
     }
 
     // ================================================================ C2 — arbitrary CCA
@@ -333,6 +353,7 @@ contract AuditPoCTest is Test {
 
 interface IPermit2Approve {
     function approve(address token, address spender, uint160 amount, uint48 expiration) external;
+    function allowance(address user, address token, address spender) external view returns (uint160 amount, uint48 expiration, uint48 nonce);
 }
 
 /// @dev Minimal model of CCA v2.1.0 for the Hokora surface. Outcomes (fill/spent) are set by the test.
@@ -474,13 +495,24 @@ contract MockERC20 {
 /// @dev USDT-style: transfer returns nothing.
 contract NoReturnToken {
     mapping(address => uint256) public balanceOf;
+    mapping(address => mapping(address => uint256)) public allowance;
 
     function mint(address to, uint256 a) external {
         balanceOf[to] += a;
     }
 
+    function approve(address spender, uint256 a) external {
+        allowance[msg.sender][spender] = a;
+    }
+
     function transfer(address to, uint256 a) external {
         balanceOf[msg.sender] -= a;
+        balanceOf[to] += a;
+    }
+
+    function transferFrom(address from, address to, uint256 a) external {
+        if (allowance[from][msg.sender] != type(uint256).max) allowance[from][msg.sender] -= a;
+        balanceOf[from] -= a;
         balanceOf[to] += a;
     }
 }
