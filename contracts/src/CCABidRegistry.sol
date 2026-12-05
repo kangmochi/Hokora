@@ -221,7 +221,8 @@ contract CCABidRegistry is ERC721Minimal {
         emit ClaimExited(tokenId, BidPod(payable(c.pod)).cachedTokensFilled());
     }
 
-    /// @notice Claim if needed, sweep token + currency to the current holder, then burn the NFT.
+    /// @notice Burn the NFT, then sweep token + currency to the holder captured before the burn.
+    /// @dev The NFT is burned before the pod payout so it cannot be sold from a payout callback.
     /// @dev Reverts until the CCA permits claim (claimBlock after graduation, endBlock otherwise).
     function finalize(uint256 tokenId) external nonReentrant returns (uint256 tokensOut, uint256 currencyOut) {
         Claim storage c = claims[tokenId];
@@ -229,9 +230,9 @@ contract CCABidRegistry is ERC721Minimal {
 
         address holder = ownerOf(tokenId);
         c.state = ClaimState.Settled;
+        _burn(tokenId);
 
         (tokensOut, currencyOut) = BidPod(payable(c.pod)).finalize(holder);
-        _burn(tokenId);
 
         emit ClaimSettled(tokenId, holder, tokensOut, currencyOut);
     }
@@ -251,8 +252,8 @@ contract CCABidRegistry is ERC721Minimal {
         c.seller = address(0);
 
         BidPod(payable(c.pod)).exit(0, 0);
-        (, currencyOut) = BidPod(payable(c.pod)).finalize(holder);
         _burn(tokenId);
+        (, currencyOut) = BidPod(payable(c.pod)).finalize(holder);
 
         emit ClaimRefunded(tokenId, holder, currencyOut);
     }

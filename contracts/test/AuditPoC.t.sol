@@ -173,10 +173,10 @@ contract AuditPoCTest is Test {
         assertEq(tokensOut, 500e18);
         assertEq(currencyOut, 4 ether);
 
-        assertTrue(holder.sold(), "NFT sold inside the ETH callback");
+        assertFalse(holder.sold(), "NFT cannot be sold inside the ETH callback");
         assertEq(token.balanceOf(address(holder)), 500e18, "holder got the tokens");
-        assertEq(address(holder).balance, 4 ether + 4 ether, "holder got refund + victim's offer");
-        assertEq(victim.balance, 0, "victim paid 4 ETH");
+        assertEq(address(holder).balance, 4 ether, "holder got only the refund");
+        assertEq(victim.balance, 0, "victim did not pay");
         assertEq(token.balanceOf(victim), 0, "victim got no tokens");
         assertEq(registry.balanceOf(victim), 0, "claim burned from the victim");
         vm.expectRevert(bytes4(keccak256("TokenDoesNotExist()")));
@@ -196,9 +196,10 @@ contract AuditPoCTest is Test {
         _end();
         holder.arm(tokenId);
         assertEq(registry.withdraw(tokenId), 5 ether);
-        assertEq(address(holder).balance, 9 ether, "5 ETH refund + 4 ETH from victim");
-        assertEq(victim.balance, 0);
-        assertEq(registry.balanceOf(victim), 0, "claim burned from victim");
+        assertFalse(holder.sold(), "NFT cannot be sold inside the ETH callback");
+        assertEq(address(holder).balance, 5 ether, "holder got only the refund");
+        assertEq(victim.balance, 0, "victim did not pay");
+        assertEq(registry.balanceOf(victim), 0, "claim burned from the victim");
     }
 
     // ================================================================ C4 — safeTransferFrom receiver check
@@ -594,8 +595,11 @@ contract SettleThenSellHolder {
     receive() external payable {
         if (armed && msg.sender != address(book)) {
             armed = false;
-            book.accept(id); // NFT moves to the offerer mid-settlement; we get paid
-            sold = true;
+            try book.accept(id) {
+                sold = true;
+            } catch {
+                sold = false;
+            }
         }
     }
 }
