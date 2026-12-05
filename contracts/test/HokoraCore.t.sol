@@ -41,6 +41,7 @@ contract HokoraCoreTest is Test {
         auction = _deployAuction(1);
         factory = new CCABidVaultFactory(address(0)); // native ETH market
         registry = CCABidRegistry(payable(factory.REGISTRY()));
+        factory.setAuctionAllowed(address(auction), true);
     }
 
     // ---------------------------------------------------------------- upstream helpers
@@ -240,6 +241,7 @@ contract HokoraCoreTest is Test {
         auction = _deployAuction(type(uint128).max);
         factory = new CCABidVaultFactory(address(0));
         registry = CCABidRegistry(payable(factory.REGISTRY()));
+        factory.setAuctionAllowed(address(auction), true);
 
         (uint256 tokenId,) = _createClaim(tickNumberToPriceX96(2), 5 ether);
         uint256 sellerBefore = seller.balance;

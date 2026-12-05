@@ -53,6 +53,9 @@ contract CCABidRegistry is ERC721Minimal {
     error TransferFailed();
     error CloneFailed();
     error Reentrancy();
+    error OnlyOwner();
+    error InvalidAuction();
+    error AuctionNotAllowed();
 
     event PodAndBidCreated(uint256 indexed tokenId, address indexed pod, address indexed cca, uint256 bidId);
     event ClaimListed(uint256 indexed tokenId, address indexed seller, uint256 askPrice);
@@ -61,15 +64,19 @@ contract CCABidRegistry is ERC721Minimal {
     event ClaimExited(uint256 indexed tokenId, uint256 tokensFilled);
     event ClaimSettled(uint256 indexed tokenId, address indexed holder, uint256 tokensOut, uint256 currencyOut);
     event ClaimRefunded(uint256 indexed tokenId, address indexed holder, uint256 currencyOut);
+    event AuctionAllowedUpdated(address indexed auction, bool allowed);
 
     /// @notice Currency bids are denominated in (address(0) = native ETH).
     address public immutable CURRENCY;
     /// @notice EIP-1167 implementation every pod clone delegates to.
     address public immutable POD_IMPL;
+    /// @notice Hokora factory allowed to manage the auction allowlist.
+    address public immutable OWNER;
 
     uint256 public nextTokenId = 1;
 
     mapping(uint256 => Claim) public claims;
+    mapping(address => bool) public allowedAuction;
 
     uint256 private _locked;
 
@@ -80,9 +87,22 @@ contract CCABidRegistry is ERC721Minimal {
         _locked = 0;
     }
 
+    modifier onlyOwner() {
+        if (msg.sender != OWNER) revert OnlyOwner();
+        _;
+    }
+
     constructor(address currency_, address podImpl_) ERC721Minimal("Hokora Bid Claims", "HOKORA") {
         CURRENCY = currency_;
         POD_IMPL = podImpl_;
+        OWNER = msg.sender;
+    }
+
+    /// @notice Allow or revoke an auction. Only the deploying Hokora factory can call this.
+    function setAuctionAllowed(address auction, bool allowed) external onlyOwner {
+        if (auction == address(0)) revert InvalidAuction();
+        allowedAuction[auction] = allowed;
+        emit AuctionAllowedUpdated(auction, allowed);
     }
 
     // ------------------------------------------------------------------ create
@@ -95,6 +115,7 @@ contract CCABidRegistry is ERC721Minimal {
         nonReentrant
         returns (uint256 tokenId, address pod, uint256 bidId)
     {
+        if (!allowedAuction[cca]) revert AuctionNotAllowed();
         if (CURRENCY == address(0)) {
             if (msg.value != amount) revert IncorrectPayment();
         } else if (msg.value != 0) {
