@@ -18,6 +18,7 @@ A secondary market for transferable claims on locked Continuous Clearing Auction
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![Vercel](https://img.shields.io/badge/Deployed-Vercel-000000?logo=vercel)
+[![CI](https://github.com/kangmochi/Hokora/actions/workflows/ci.yml/badge.svg)](https://github.com/kangmochi/Hokora/actions/workflows/ci.yml)
 
 </div>
 
@@ -103,14 +104,14 @@ Full machine-readable record with all 19 transaction hashes, block numbers, and 
 > Requires Git, Foundry, Node.js 20+, and npm.
 
 ```bash
-git clone --recurse-submodules https://github.com/kangmochi/Hokora.git
+git clone https://github.com/kangmochi/Hokora.git
 cd Hokora
 
-# Install pinned Foundry libraries
+# Install pinned Foundry libraries and submodules
 bash install.sh
 
 # 19/19 fork tests
-export SEPOLIA_RPC_URL=https://ethereum-sepolia-rpc.publicnode.com
+export SEPOLIA_RPC_URL=https://sepolia.gateway.tenderly.co
 cd contracts
 forge test --match-path test/HokoraCore.t.sol --fork-url "$SEPOLIA_RPC_URL"
 
