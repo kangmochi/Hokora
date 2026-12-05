@@ -8,7 +8,8 @@
     "seller": "tsx src/seller.ts",
     "buyer": "tsx src/buyer.ts",
     "settlement": "tsx src/settlement.ts",
-    "e2e": "tsx src/e2e.ts"
+    "e2e": "tsx src/e2e.ts",
+    "test": "tsx --test src/buyerPolicy.test.ts"
   },
   "dependencies": {
     "dotenv": "^17.0.0",

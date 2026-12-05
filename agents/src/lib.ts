@@ -48,6 +48,7 @@ export const REGISTRY_ABI = [
   { type: 'function', name: 'withdraw', stateMutability: 'nonpayable', inputs: [{ name: 'tokenId', type: 'uint256' }], outputs: [] },
   { type: 'function', name: 'ownerOf', stateMutability: 'view', inputs: [{ name: 'tokenId', type: 'uint256' }], outputs: [{ type: 'address' }] },
   { type: 'function', name: 'podOf', stateMutability: 'view', inputs: [{ name: 'tokenId', type: 'uint256' }], outputs: [{ type: 'address' }] },
+  { type: 'function', name: 'allowedAuction', stateMutability: 'view', inputs: [{ name: 'auction', type: 'address' }], outputs: [{ type: 'bool' }] },
   { type: 'function', name: 'claims', stateMutability: 'view', inputs: [{ name: 'tokenId', type: 'uint256' }], outputs: [
     { name: 'pod', type: 'address' }, { name: 'askPrice', type: 'uint256' }, { name: 'listed', type: 'bool' },
     { name: 'state', type: 'uint8' }, { name: 'seller', type: 'address' }] },
@@ -82,6 +83,7 @@ export const CCA_ABI = [
 
 export const POD_ABI = [
   { type: 'function', name: 'bidId', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'cca', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
   { type: 'function', name: 'cachedTokensFilled', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'exited', stateMutability: 'view', inputs: [], outputs: [{ type: 'bool' }] },
 ] as const;

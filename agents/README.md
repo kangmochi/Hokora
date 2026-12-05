@@ -6,7 +6,7 @@ events, so any run can be replayed from the recorded tx hashes.
 | Agent | What it does | Signal |
 |---|---|---|
 | `seller.ts` | creates a claim on a live auction, then lists it | `clearingPrice >= bid.maxPrice` (off-chain) |
-| `buyer.ts` | buys the first listing within `maxAskPrice` **and** a local budget cap | listing scan, no LLM |
+| `buyer.ts` | buys the first allowlisted, economically valid listing within `maxAskPrice` **and** a local budget cap | listing + pod/CCA policy reads, no LLM |
 | `settlement.ts` | `exit()` with hints from `CheckpointUpdated`, then `finalize()` | event-derived block numbers |
 | `e2e.ts` | runs the whole fixture and writes `deployments/sepolia.json` | — |
 
@@ -33,6 +33,9 @@ npx tsx src/e2e.ts        <auction> <registry> [out.json]
   use it to decide anything. They read it only for reporting, after exit.
 - **Hints are event-derived.** `lastFullyFilledCheckpointBlock` is the last `CheckpointUpdated`
   whose `clearingPriceQ96 < bid.maxPrice`; `outbidBlock` is the first one where it is not.
+- **Buyer policy is on-chain anchored.** Before signing, the buyer reads the pod's CCA and bid,
+  requires the registry's `allowedAuction(cca)`, checks `bid.owner == pod`, validates the Q96 amount
+  and max price, and requires an unexited bid inside the auction window.
 - **Budget cap replaces the guard.** ParticleCS was dropped (docs/DECISIONS.md D8), so the buyer's
   spend limit is enforced locally before signing. It is not an on-chain guarantee.
 - **finalize is self-sufficient.** `BidPod.finalize` checkpoints internally before `claimTokens`,

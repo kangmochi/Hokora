@@ -4,7 +4,11 @@
 // replacement for the GuardController spend limit and is enforced BEFORE any transaction is sent.
 //
 // Usage: node src/buyer.ts <registry> <maxAskPriceWei> <budgetWei> [maxTokenId]
-import { wallet, REGISTRY_ABI, publicClient, getClaim, log, eth, formatEther, type Address } from './lib.ts';
+import {
+  wallet, REGISTRY_ABI, POD_ABI, CCA_ABI, publicClient, getClaim, getBid,
+  log, eth, formatEther, type Address,
+} from './lib.ts';
+import { validateClaimBid } from './buyerPolicy.ts';
 
 const [registryArg, maxAskArg, budgetArg, maxIdArg] = process.argv.slice(2);
 if (!registryArg) {
@@ -46,6 +50,34 @@ for (let tokenId = 1n; tokenId <= maxTokenId; tokenId++) {
   const balance = await publicClient.getBalance({ address: account.address });
   if (balance <= claim.askPrice) {
     log('buyer', `skip token ${tokenId}: insufficient balance`, { balance: formatEther(balance) });
+    continue;
+  }
+
+  let rejection: string | null;
+  try {
+    const [bidId, cca, podExited] = await Promise.all([
+      publicClient.readContract({ address: claim.pod, abi: POD_ABI, functionName: 'bidId' }),
+      publicClient.readContract({ address: claim.pod, abi: POD_ABI, functionName: 'cca' }),
+      publicClient.readContract({ address: claim.pod, abi: POD_ABI, functionName: 'exited' }),
+    ]);
+    const [bid, startBlock, endBlock, allowed, currentBlock] = await Promise.all([
+      getBid(cca, bidId),
+      publicClient.readContract({ address: cca, abi: CCA_ABI, functionName: 'startBlock' }),
+      publicClient.readContract({ address: cca, abi: CCA_ABI, functionName: 'endBlock' }),
+      publicClient.readContract({ address: registry, abi: REGISTRY_ABI, functionName: 'allowedAuction', args: [cca] }),
+      publicClient.getBlockNumber(),
+    ]);
+    rejection = validateClaimBid({
+      pod: claim.pod, cca, allowed, bid, podExited, startBlock, endBlock, currentBlock,
+    });
+  } catch (e) {
+    const msg = (e as { shortMessage?: string }).shortMessage ?? String(e);
+    log('buyer', `skip token ${tokenId}: unreadable bid policy data`, { reason: msg });
+    continue;
+  }
+
+  if (rejection) {
+    log('buyer', `skip token ${tokenId}: ${rejection}`);
     continue;
   }
 
