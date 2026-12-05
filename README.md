@@ -1,101 +1,164 @@
-![Hokora banner](assets/brand/banner-github.jpg)
+<div align="center">
+
+<img src="assets/brand/banner-github.jpg" alt="Hokora — secondary market for locked Uniswap CCA bids" width="100%">
 
 # Hokora
 
-Secondary market for **transferable claims on locked CCA bids**.
+**Trade locked Uniswap CCA bids before clearing.**
 
-Every bid on a Uniswap Continuous Clearing Auction becomes a `BidPod` clone that owns the bid.
-The pod issues a claim through a single `CCABidRegistry` ERC-721 collection, so a claim can be
-traded while the auction is still running. After settlement the current claim holder receives
-the tokens and/or refund.
+A secondary market for transferable claims on locked Continuous Clearing Auction bids.
 
-> **Status:** live on Ethereum Sepolia. Core contracts + 19 fork tests are green, and the full
-> deterministic E2E fixture completed on-chain. ParticleCS was dropped; this submission is
-> Uniswap-only (see [`docs/DECISIONS.md`](docs/DECISIONS.md)).
+[![Live App](https://img.shields.io/badge/Live%20App-Sepolia-7B61FF?style=for-the-badge&logo=vercel&logoColor=white)](https://hokora-three.vercel.app)
+[![Etherscan](https://img.shields.io/badge/Sepolia-Etherscan-3C3C3D?style=for-the-badge&logo=ethereum&logoColor=white)](https://sepolia.etherscan.io/address/0xB21F6C0dA9eACCec14C47101C74a30A0B32682D3)
+[![Docs](https://img.shields.io/badge/Docs-Readme-181717?style=for-the-badge&logo=github&logoColor=white)](docs/CORE.md)
+[![License](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](LICENSE)
+
+![Solidity](https://img.shields.io/badge/Solidity-0.8.26-3631C4?logo=solidity)
+![Foundry](https://img.shields.io/badge/Foundry-19%2F19%20tests-brightgreen)
+![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
+![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
+![Vercel](https://img.shields.io/badge/Deployed-Vercel-000000?logo=vercel)
+
+</div>
+
+---
+
+## What is Hokora?
+
+Every bid on a Uniswap Continuous Clearing Auction becomes an isolated `BidPod` clone that owns the bid. The pod issues a transferable ERC-721 claim through `CCABidRegistry`, so the position can be traded while the auction is still running.
+
+After settlement, the current claim holder receives the tokens and/or refund. Outsiders can trigger exit and claim, but funds always go to the bid owner — never the caller.
+
+## Highlights
+
+- **One bid, one pod:** EIP-1167 minimal-proxy isolation for every CCA bid.
+- **Transferable claims:** ERC-721 claims can be listed, bought, and transferred mid-auction.
+- **Griefing-resistant settlement:** permissionless exit/claim cannot steal or strand funds.
+- **Deterministic agents:** TypeScript seller, buyer, and settlement agents with explicit budget caps.
+- **Live on Sepolia:** full on-chain E2E proof with 19 recorded transactions.
+- **Production-minded tests:** 19 fork tests covering reentrancy, stale listings, outsider exits, double finalize, and checkpoint ordering.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Bidder -->|submitBid| CCA[Uniswap CCA v2.1.0]
+    CCA -->|bid owner| Pod[BidPod clone]
+    Pod -->|mint claim| Registry[CCABidRegistry ERC-721]
+    Registry -->|list / buy / transfer| Trader[Trader]
+    Pod -->|exit + finalize| CCA
+    Pod -->|tokens or refund| Holder[Current claim holder]
+    Agents[Deterministic TS agents] --> Registry
+    Web[React dashboard] --> Registry
+```
 
 ## Live Sepolia deployment
 
 | Contract | Address | Explorer |
 |---|---|---|
-| CCABidVaultFactory | [`0xd530740eF655684c6F68816406Bd11a7Ff9Aa447`](https://sepolia.etherscan.io/address/0xd530740eF655684c6F68816406Bd11a7Ff9Aa447) | Etherscan |
-| CCABidRegistry | [`0xB21F6C0dA9eACCec14C47101C74a30A0B32682D3`](https://sepolia.etherscan.io/address/0xB21F6C0dA9eACCec14C47101C74a30A0B32682D3) | Etherscan |
-| BidPod implementation | [`0x37B013aae506d7D28c89B566B1ccf55E125Ff77a`](https://sepolia.etherscan.io/address/0x37B013aae506d7D28c89B566B1ccf55E125Ff77a) | Etherscan |
-| DemoToken | [`0xD64607D2fBC8B4761F04964C18850CB8D5B1d732`](https://sepolia.etherscan.io/address/0xD64607D2fBC8B4761F04964C18850CB8D5B1d732) | Etherscan |
-| CCA auction | [`0x6a8ACEa22D75BBEB7CC5CFa73140f9f6952a3289`](https://sepolia.etherscan.io/address/0x6a8ACEa22D75BBEB7CC5CFa73140f9f6952a3289) | Etherscan |
+| CCABidVaultFactory | [`0xd530740eF655684c6F68816406Bd11a7Ff9Aa447`](https://sepolia.etherscan.io/address/0xd530740eF655684c6F68816406Bd11a7Ff9Aa447) | [Etherscan](https://sepolia.etherscan.io/address/0xd530740eF655684c6F68816406Bd11a7Ff9Aa447) |
+| CCABidRegistry | [`0xB21F6C0dA9eACCec14C47101C74a30A0B32682D3`](https://sepolia.etherscan.io/address/0xB21F6C0dA9eACCec14C47101C74a30A0B32682D3) | [Etherscan](https://sepolia.etherscan.io/address/0xB21F6C0dA9eACCec14C47101C74a30A0B32682D3) |
+| BidPod implementation | [`0x37B013aae506d7D28c89B566B1ccf55E125Ff77a`](https://sepolia.etherscan.io/address/0x37B013aae506d7D28c89B566B1ccf55E125Ff77a) | [Etherscan](https://sepolia.etherscan.io/address/0x37B013aae506d7D28c89B566B1ccf55E125Ff77a) |
+| DemoToken | [`0xD64607D2fBC8B4761F04964C18850CB8D5B1d732`](https://sepolia.etherscan.io/address/0xD64607D2fBC8B4761F04964C18850CB8D5B1d732) | [Etherscan](https://sepolia.etherscan.io/address/0xD64607D2fBC8B4761F04964C18850CB8D5B1d732) |
+| CCA auction | [`0x6a8ACEa22D75BBEB7CC5CFa73140f9f6952a3289`](https://sepolia.etherscan.io/address/0x6a8ACEa22D75BBEB7CC5CFa73140f9f6952a3289) | [Etherscan](https://sepolia.etherscan.io/address/0x6a8ACEa22D75BBEB7CC5CFa73140f9f6952a3289) |
 
 Auction window: start block **12267450**, end block **12267490**, claim block **12267495**.
 
 ### E2E proof
 
-- 3 bids: two claims through the registry + one rival bid directly on the CCA.
-- 2 listings and 1 purchase happened **before** the auction ended:
-  `tradeBlock 12267473 < endBlock 12267490` (`midAuction: true`).
-- Buyer `0x352F4a732f4B479b2C3f769EB3f9f2cb388729c5` is different from seller
-  `0xE31f2ce6f2e3F483fF704fbA5aba3D9765c0485d`.
-- Both claims reached `Settled` (state 3) after `exit` + `finalize`.
-- Buyer and seller each received `27027027027027027027027` demo tokens.
+- **3 bids:** two claims through the registry and one rival bid directly on the CCA.
+- **Mid-auction trade:** `tradeBlock 12267473 < endBlock 12267490`.
+- **Distinct counterparties:** buyer and seller are different wallets.
+- **Settled claims:** both claims reached `Settled` after `exit` + `finalize`.
+- **Payout verified:** buyer and seller each received `27027027027027027027027` demo tokens.
 
-Full machine-readable record, including all 19 transaction hashes, block numbers and Etherscan
-links: [`deployments/sepolia.json`](deployments/sepolia.json).
+Full machine-readable record with all 19 transaction hashes, block numbers, and Etherscan links: [`deployments/sepolia.json`](deployments/sepolia.json).
 
-### Key transaction links
+<details>
+<summary>Key Sepolia transactions</summary>
 
-| Step | Sepolia Etherscan |
+| Step | Etherscan |
 |---|---|
 | Deploy factory + registry + pod implementation | [tx](https://sepolia.etherscan.io/tx/0x078ad201b131fd01c5e9b31cf78cf3e4b0958556e4ef0bd41818be140aa2e976) |
 | Deploy demo token | [tx](https://sepolia.etherscan.io/tx/0xc7d2efb8f95f8fe4017027f23db7ade5230a9d584055c3283c090ee7d3f51ac9) |
 | Create CCA auction | [tx](https://sepolia.etherscan.io/tx/0x2e020825fa7809194f6332ec6c7464a203ae567f500bdd4e7f781769ca6cca56) |
-| Fund auction + `onTokensReceived` | [fund](https://sepolia.etherscan.io/tx/0xb4ccc29d5cd7844dd5c7cad944f3263de377131912b7ed512d941d74e32f3acb) · [confirm](https://sepolia.etherscan.io/tx/0x46730a7514e64a8f04bb19d5c3cf2d71dcce78879f664509d34a1ab67bcf6fb5) |
-| Bid A / create claim 1 | [tx](https://sepolia.etherscan.io/tx/0x81fbc8c3886693767d1a31a5779cecb1d30b7aac28aabf8f78e870c9ebe693d7) |
-| Bid B / create claim 2 | [tx](https://sepolia.etherscan.io/tx/0x26bb058cc7063d671f5230e885ec16e41e3bdf6b2ca264a730deaf26541f4606) |
-| Rival bid C | [tx](https://sepolia.etherscan.io/tx/0x6bd9714c934e0a4767eecadd1a717089ddae536dc695aea77435a1628dcc7274) |
-| List claim A / B | [A](https://sepolia.etherscan.io/tx/0xfb82e76de55ccda6c8ca97bc93c2a6b96a62795381345dced670c1f5b7505c7a) · [B](https://sepolia.etherscan.io/tx/0xcf029f6eb5bdd3a12cfd60fbf1092e73346e165fed5a9ab89d1a45db8046f76c) |
 | Buy claim A mid-auction | [tx](https://sepolia.etherscan.io/tx/0x1640ec84f83c4b97aaf1d44a5b979e8115c3ccd4803917528ec33024f936b717) |
-| Exit A / B | [A](https://sepolia.etherscan.io/tx/0x5548e9bf59888e5c7d8500873a62686f52bcec7fe338077b74898b463783bb22) · [B](https://sepolia.etherscan.io/tx/0x99832f668f6c79ad20e3ee5d2186c0ff600ceb10d9feb40de220073887f3bd0b) |
-| Finalize A / B | [A](https://sepolia.etherscan.io/tx/0xf95e8a8a6241502ea8ee981d004e9bca042f7c3c0ec1b9a3ca9d9200c5aa21e4) · [B](https://sepolia.etherscan.io/tx/0x0bfb768265a41f76301f363e253fef2a96de34d2efc47fed9f2c9c3007eecda1) |
+| Finalize claim A | [tx](https://sepolia.etherscan.io/tx/0xf95e8a8a6241502ea8ee981d004e9bca042f7c3c0ec1b9a3ca9d9200c5aa21e4) |
+| Finalize claim B | [tx](https://sepolia.etherscan.io/tx/0x0bfb768265a41f76301f363e253fef2a96de34d2efc47fed9f2c9c3007eecda1) |
 
-## Layout
+</details>
 
-```text
-contracts/          Foundry workspace (canonical CCA v2.1.0 as a lib; no protocol fork)
-  src/              CCABidRegistry, BidPod, CCABidVaultFactory, ERC721Minimal
-  test/             19 fork tests, including the audit's griefing/stale-listing cases
-  script/           Deploy.s.sol + Smoke.s.sol
-agents/             seller / buyer / settlement agents + E2E fixture (deterministic TS)
-web/                minimal demo UI (next)
-assets/brand/       official Hokora banner, logos and favicon
-spikes/             C1/C2 spike records (Bloxchain parked)
-docs/               SPIKE.md, DECISIONS.md, eligibility.md, AI_ATTRIBUTION.md
-deployments/        live Sepolia addresses + tx ledger
-```
+## Stack
+
+| Layer | Technologies |
+|---|---|
+| Smart contracts | Solidity 0.8.26, Foundry, canonical Uniswap CCA v2.1.0 |
+| Contract tests | 19 Sepolia fork tests with griefing and edge-case coverage |
+| Agents | TypeScript, viem, deterministic EOA signing |
+| Web app | React 19, TypeScript, Vite, Tailwind CSS |
+| Deployment | Ethereum Sepolia, Vercel |
 
 ## Reproduce
 
+> Requires Git, Foundry, Node.js 20+, and npm.
+
 ```bash
-# Dependencies (pins CCA v2.1.0 over HTTPS)
+git clone --recurse-submodules https://github.com/kangmochi/Hokora.git
+cd Hokora
+
+# Install pinned Foundry libraries
 bash install.sh
 
 # 19/19 fork tests
 export SEPOLIA_RPC_URL=https://ethereum-sepolia-rpc.publicnode.com
-cd contracts && forge test --match-path test/HokoraCore.t.sol --fork-url "$SEPOLIA_RPC_URL"
+cd contracts
+forge test --match-path test/HokoraCore.t.sol --fork-url "$SEPOLIA_RPC_URL"
 
-# Agents
-cd ../agents && npm install && npx tsc --noEmit
+# Agents typecheck
+cd ../agents
+npm ci
+npx tsc --noEmit
+
+# Web app
+cd ../web
+npm ci
+npm run dev
 ```
 
-## Design constraints discovered by the spike
+The web app reads deployment defaults from `web/.env.example`. Copy it to `.env.local` only if you need to override the public Sepolia RPC or contract addresses.
 
-- The pod is the CCA bid `owner`; `claimTokens` is permissionless and pays the **bid owner**,
-  never the caller — so an outsider triggering exit/claim cannot steal anything.
-- `bids(bidId).tokensFilled` is `0` until `exitBid`/`exitPartiallyFilledBid` runs. It is read
-  once, after exit and before claim, to verify settlement. The pod does **no** fill math.
-- Listings use a fixed `askPrice`; trading does not depend on fill state.
-- Off-chain signals drive the agents: `clearingPrice >= bid.maxPrice` flags an outbid/partial
-  bid for listing; `CheckpointUpdated` supplies the exit hints.
-- `BidPod.finalize` checkpoints internally before `claimTokens`, so settlement cannot be wedged
-  by an agent forgetting the end-block checkpoint.
+## Security invariants
 
-## Brand assets
+- `claimTokens` is permissionless but always pays the **bid owner**, never the caller.
+- `BidPod.finalize` checkpoints internally before claiming, removing agent ordering dependencies.
+- Listings store the seller; purchases revert if the listing owner changed.
+- Every state-changing registry entrypoint is protected against reentrancy.
+- Double exit and double finalize revert explicitly.
+- The pod performs no fill math; settlement data comes from the canonical CCA.
 
-Official assets live in [`assets/brand/`](assets/brand/): GitHub banner, light/dark logo icons,
-wordmarks and favicon. File names are unchanged for direct use by the Web UI.
+## Repository map
+
+```text
+contracts/          Foundry workspace and canonical CCA v2.1.0 dependency
+  src/              CCABidRegistry, BidPod, CCABidVaultFactory, ERC721Minimal
+  test/             19 fork tests, including griefing and stale-listing cases
+  script/           Deploy.s.sol + Smoke.s.sol
+agents/             Deterministic seller / buyer / settlement agents + E2E fixture
+web/                React + Vite dashboard and landing page
+assets/brand/       Official Hokora banner, logos, and favicon
+spikes/             C1/C2 spike records
+docs/               Architecture, decisions, spike notes, and attribution
+deployments/        Live Sepolia addresses + transaction ledger
+```
+
+## Documentation
+
+- [Core architecture](docs/CORE.md)
+- [Decisions](docs/DECISIONS.md)
+- [Spike findings](docs/SPIKE.md)
+- [Eligibility](docs/eligibility.md)
+- [AI attribution](docs/AI_ATTRIBUTION.md)
+
+## License
+
+[MIT](LICENSE) © 2026 kangmochi

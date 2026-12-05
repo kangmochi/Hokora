@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 // SPV: proves the deployed auction is funded and accepts a bid. Runs on a fork, no broadcast.
 import {Script} from "forge-std/Script.sol";
 import {console} from "forge-std/console.sol";
