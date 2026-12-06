@@ -80,19 +80,25 @@ abstract contract ERC721Minimal {
         emit ApprovalForAll(msg.sender, operator, approved);
     }
 
+    function _requireAuthorized(address from, uint256 tokenId) internal view {
+        if (msg.sender != from && _tokenApprovals[tokenId] != msg.sender && !_operatorApprovals[from][msg.sender]) {
+            revert NotTokenOwnerOrApproved();
+        }
+    }
+
     function transferFrom(address from, address to, uint256 tokenId) public nonReentrant {
-        if (
-            msg.sender != from && _tokenApprovals[tokenId] != msg.sender && !_operatorApprovals[from][msg.sender]
-        ) revert NotTokenOwnerOrApproved();
+        _requireAuthorized(from, tokenId);
         _transfer(from, to, tokenId);
     }
 
     function safeTransferFrom(address from, address to, uint256 tokenId) public nonReentrant {
+        _requireAuthorized(from, tokenId);
         _transfer(from, to, tokenId);
         _checkOnERC721Received(to, from, tokenId, "");
     }
 
     function safeTransferFrom(address from, address to, uint256 tokenId, bytes calldata data) external nonReentrant {
+        _requireAuthorized(from, tokenId);
         _transfer(from, to, tokenId);
         _checkOnERC721Received(to, from, tokenId, data);
     }

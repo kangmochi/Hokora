@@ -6,13 +6,13 @@ export const SEPOLIA_RPC_URL =
 
 export const CONTRACTS = {
   registry: (import.meta.env.VITE_REGISTRY_ADDRESS ||
-    '0x21fe16Ec46A39889c3ADaFcd348eC4BA866C86a5') as Address,
+    '0xa78CB01CE87a1156B26196440222ED32Ef9C09F2') as Address,
   factory: (import.meta.env.VITE_FACTORY_ADDRESS ||
-    '0xa89b423B3eED449258Cad11dc6C58Be433182884') as Address,
+    '0x7D4A76812a8Fd92961224cC9E7d760Ed2fb7994b') as Address,
   auction: (import.meta.env.VITE_AUCTION_ADDRESS ||
-    '0x8086B1de9c37FFA46825283040358Cb459eD009C') as Address,
+    '0x20E46ca778091c8B9Df49Ce6deeCdAd757fe83ed') as Address,
   demoToken: (import.meta.env.VITE_DEMO_TOKEN_ADDRESS ||
-    '0x68B50547C2ae2AFD9Dfa9294Ec89f5EA60C53281') as Address,
+    '0x8AECdE94ABa9f786c48CB03B3fb186F41bbF6939') as Address,
 } as const;
 
 export const ETHERSCAN_BASE = 'https://sepolia.etherscan.io';
@@ -166,9 +166,9 @@ export const SEPOLIA_ACTIVITY_EVENTS: ActivityEvent[] = [
     podLabel: 'BidPod #01',
     amount: 'Full Sweep',
     actor: 'Settlement Agent',
-    block: '#12,279,903',
+    block: '#12,280,538',
     source: 'sepolia',
-    txHash: '0x285c763817597f58ae5175c3c5004d4d45344dc0e99a3ed2114da5b0bd7a6240',
+    txHash: '0x08ce12ba04b9eb9ee4d4456f878292acc72f1068917db99739c98b620d00dbd2',
   },
   {
     id: 'sep-5',
@@ -176,9 +176,9 @@ export const SEPOLIA_ACTIVITY_EVENTS: ActivityEvent[] = [
     podLabel: 'BidPod #01',
     amount: 'CCA v2.1.0',
     actor: 'Settlement Agent',
-    block: '#12,279,900',
+    block: '#12,280,535',
     source: 'sepolia',
-    txHash: '0xe765b7325ed5a1096c8337dc5eaa388605af5280521564c67cf3942d22f41a1f',
+    txHash: '0xa1c3eb5389ae7472f2d2c11a79ade106046fea3255f5da466fddd81e5fd8d2f2',
   },
   {
     id: 'sep-4',
@@ -186,9 +186,9 @@ export const SEPOLIA_ACTIVITY_EVENTS: ActivityEvent[] = [
     podLabel: 'BidPod #01',
     amount: '0.0004 ETH',
     actor: 'Buyer EOA',
-    block: '#12,279,863',
+    block: '#12,280,509',
     source: 'sepolia',
-    txHash: '0x92ad9bc6e2b2e6435d8a13b93fe42c3c9238f41ad7f0f7f8ac7443ec4abe3a9a',
+    txHash: '0x1a318641d97eee293e8ece7d7cceec68a51102ea423a2b92b3098aff718648b6',
   },
   {
     id: 'sep-3',
@@ -196,9 +196,9 @@ export const SEPOLIA_ACTIVITY_EVENTS: ActivityEvent[] = [
     podLabel: 'BidPod #01',
     amount: '0.0004 ETH',
     actor: 'Seller EOA',
-    block: '#12,279,861',
+    block: '#12,280,507',
     source: 'sepolia',
-    txHash: '0x490045a494ee9623c08c4de97be424b4b50a7e8591a7030e8e1013f4cac6c6ca',
+    txHash: '0x32f144897049eb4a58462bc18fe5111ff37f2c4105894f4c3156c5a4db289ff0',
   },
   {
     id: 'sep-2',
@@ -206,9 +206,9 @@ export const SEPOLIA_ACTIVITY_EVENTS: ActivityEvent[] = [
     podLabel: 'BidPod #01',
     amount: '0.0010 ETH',
     actor: 'Seller EOA',
-    block: '#12,279,858',
+    block: '#12,280,504',
     source: 'sepolia',
-    txHash: '0xff9823e0e9f450e67a1215a379844ea50c84b5f679062b0d5d429aec52ba9f38',
+    txHash: '0x7abebc9b5a6e4b8d5c709ade0367d5a42fd77c257239020818a24cc843aa0f70',
   },
 ];
 
@@ -227,33 +227,33 @@ export interface LiveProtocolSnapshot {
 export const VERIFIED_SEPOLIA_PROOFS = [
   {
     label: 'Deploy CCABidRegistry + Factory',
-    block: 12279851,
-    hash: '0xac9cef982b01225984f898738379aea7a1d39fcad08ee480bf3e9720a2c73eed',
+    block: 12280486,
+    hash: '0xa2a1ccc6a1be6b202eae32d32fc02014d122050af58918a34d86d3ac10b76d55',
   },
   {
     label: 'Create BidPod #1 (Bid A)',
-    block: 12279858,
-    hash: '0xff9823e0e9f450e67a1215a379844ea50c84b5f679062b0d5d429aec52ba9f38',
+    block: 12280504,
+    hash: '0x7abebc9b5a6e4b8d5c709ade0367d5a42fd77c257239020818a24cc843aa0f70',
   },
   {
     label: 'List Claim #1 Mid-Auction (0.0004 ETH)',
-    block: 12279861,
-    hash: '0x490045a494ee9623c08c4de97be424b4b50a7e8591a7030e8e1013f4cac6c6ca',
+    block: 12280507,
+    hash: '0x32f144897049eb4a58462bc18fe5111ff37f2c4105894f4c3156c5a4db289ff0',
   },
   {
     label: 'Buy Claim #1 Mid-Auction (Buyer != Seller)',
-    block: 12279863,
-    hash: '0x92ad9bc6e2b2e6435d8a13b93fe42c3c9238f41ad7f0f7f8ac7443ec4abe3a9a',
+    block: 12280509,
+    hash: '0x1a318641d97eee293e8ece7d7cceec68a51102ea423a2b92b3098aff718648b6',
   },
   {
     label: 'Exit BidPod #1 on CCA v2.1.0',
-    block: 12279900,
-    hash: '0xe765b7325ed5a1096c8337dc5eaa388605af5280521564c67cf3942d22f41a1f',
+    block: 12280535,
+    hash: '0xa1c3eb5389ae7472f2d2c11a79ade106046fea3255f5da466fddd81e5fd8d2f2',
   },
   {
     label: 'Finalize & Sweep Tokens to New Holder',
-    block: 12279903,
-    hash: '0x285c763817597f58ae5175c3c5004d4d45344dc0e99a3ed2114da5b0bd7a6240',
+    block: 12280538,
+    hash: '0x08ce12ba04b9eb9ee4d4456f878292acc72f1068917db99739c98b620d00dbd2',
   },
 ] as const;
 

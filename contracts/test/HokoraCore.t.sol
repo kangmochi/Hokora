@@ -587,6 +587,24 @@ contract HokoraCoreTest is Test {
         registry.buyBidClaim{value: 1 ether}(tokenId, 1 ether, makeAddr("wrongCCA"));
     }
 
+    /// 27. Approved spenders and operators can use both safeTransferFrom overloads.
+    function test_27_approvedSpenderAndOperator_bothSafeTransfers_succeed() public {
+        (uint256 tokenId1,) = _createClaim(tickNumberToPriceX96(2), 1 ether);
+        (uint256 tokenId2,) = _createClaim(tickNumberToPriceX96(2), 1 ether);
+
+        vm.prank(seller);
+        registry.approve(outsider, tokenId1);
+        vm.prank(outsider);
+        registry.safeTransferFrom(seller, latecomer, tokenId1);
+        assertEq(registry.ownerOf(tokenId1), latecomer, "approved spender can use 3-arg safeTransferFrom");
+
+        vm.prank(seller);
+        registry.setApprovalForAll(outsider, true);
+        vm.prank(outsider);
+        registry.safeTransferFrom(seller, buyer, tokenId2, hex"01");
+        assertEq(registry.ownerOf(tokenId2), buyer, "operator can use 4-arg safeTransferFrom");
+    }
+
     // ---------------------------------------------------------------- views
 
     function _state(uint256 tokenId) internal view returns (CCABidRegistry.ClaimState st) {

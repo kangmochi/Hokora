@@ -84,7 +84,12 @@ if (claim.state === 1) {
 }
 
 // ------------------------------------------------------------------ phase 2: finalize
-const openAt = graduated ? claimBlock : endBlock;
+// Graduation can change during/after exit; re-read it before choosing the settlement window.
+const graduatedAfterExit = await publicClient.readContract({
+  address: auction, abi: CCA_ABI, functionName: 'isGraduated',
+});
+log('settlement', 'post-exit window', { graduated: graduatedAfterExit });
+const openAt = graduatedAfterExit ? claimBlock : endBlock;
 let block = await publicClient.getBlockNumber();
 while (block < openAt) {
   const wait = Number(openAt - block) * 12_000;

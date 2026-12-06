@@ -152,6 +152,7 @@ contract BidPod {
 
         ICCA c = ICCA(cca);
         if (!_settlementOpen(c)) revert FinalizeTooEarly();
+        finalized = true;
 
         // claim only when the CCA still holds this bid's fill (an outsider may have claimed already)
         if (cachedTokensFilled > 0 && c.bids(bidId).tokensFilled > 0 && c.isGraduated()) {
@@ -181,8 +182,6 @@ contract BidPod {
                 SafeERC20Lite.safeTransfer(address(currency), holder, currencyOut);
             }
         }
-
-        finalized = true;
     }
 
     /// @dev Claim is open once the claim block is reached (graduated) or the auction has ended

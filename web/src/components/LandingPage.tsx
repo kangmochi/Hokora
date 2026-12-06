@@ -125,10 +125,10 @@ export function LandingPage({ snapshot, rpcError, onLaunchApp }: LandingPageProp
       sealTitle: '済 (Sumi) — Settled on-chain',
       sealColor: 'var(--emerald)',
       k1: 'POD ADDRESS',
-      v1: shortAddr('0xb2e76C527E94431910Ee5C46ac8Bc16D0180ed62'),
+      v1: shortAddr('0x6fb17226ED02D9d8161602279069DC730EacBE7D'),
       k2: 'TRADED AT',
       v2: '0.0004 ETH',
-      footLeft: 'Mid-auction trade blk #12279863',
+      footLeft: 'Mid-auction trade blk #12280509',
       footRight: 'Swept to Buyer ✓',
     },
     {
@@ -139,10 +139,10 @@ export function LandingPage({ snapshot, rpcError, onLaunchApp }: LandingPageProp
       sealTitle: '済 (Sumi) — Settled on-chain',
       sealColor: 'var(--emerald)',
       k1: 'POD ADDRESS',
-      v1: shortAddr('0x7068Ec87493E0a664DAb4428d69E016ba6A1b238'),
+      v1: shortAddr('0x3E8badc455fd2B32fF6E13892Aa6F913e2beE701'),
       k2: 'HISTORICAL ASK',
       v2: '0.0008 ETH',
-      footLeft: 'Finalized blk #12279904',
+      footLeft: 'Finalized blk #12280539',
       footRight: '0 Stuck Funds ✓',
     },
     {
@@ -326,10 +326,10 @@ export function LandingPage({ snapshot, rpcError, onLaunchApp }: LandingPageProp
                 </svg>
 
                 <div className="flex justify-between text-xs mono pt-2" style={{ color: 'var(--muted)' }}>
-                  <span>Start #12279857</span>
-                  <span>Trade #863</span>
-                  <span>End #897</span>
-                  <span>Claim #902</span>
+                  <span>Start #12280492</span>
+                  <span>Trade #509</span>
+                  <span>End #532</span>
+                  <span>Claim #537</span>
                 </div>
               </div>
 
@@ -375,7 +375,9 @@ export function LandingPage({ snapshot, rpcError, onLaunchApp }: LandingPageProp
                   >
                     <div>
                       <div style={{ color: 'var(--muted)' }}>SEPOLIA POD</div>
-                      <div className="text-sm font-semibold mt-0.5">0xb2e7...ed62</div>
+                      <div className="text-sm font-semibold mt-0.5">
+                        {liveClaim1 ? shortAddr(liveClaim1.pod) : '0x6fb1...e7D'}
+                      </div>
                     </div>
                     <div>
                       <div style={{ color: 'var(--muted)' }}>

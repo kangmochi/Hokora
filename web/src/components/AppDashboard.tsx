@@ -69,10 +69,10 @@ const INITIAL_DEMO_PODS: DemoPod[] = [
 ];
 
 const DEMO_PHASES = [
-  { pill: '01 · BIDDING', phase: 'BIDDING', price: '0.0004 ETH', blk: '#12,279,858' },
-  { pill: '02 · OUTBID / LISTED', phase: 'LISTED', price: '0.0004 ETH', blk: '#12,279,863' },
-  { pill: '03 · EXITED', phase: 'AWAITING CLAIM', price: '0.0006 ETH', blk: '#12,279,900' },
-  { pill: '04 · CLAIM OPEN', phase: 'CLAIM OPEN', price: '0.0006 ETH', blk: '#12,279,903' },
+  { pill: '01 · BIDDING', phase: 'BIDDING', price: '0.0004 ETH', blk: '#12,280,504' },
+  { pill: '02 · OUTBID / LISTED', phase: 'LISTED', price: '0.0004 ETH', blk: '#12,280,509' },
+  { pill: '03 · EXITED', phase: 'AWAITING CLAIM', price: '0.0006 ETH', blk: '#12,280,535' },
+  { pill: '04 · CLAIM OPEN', phase: 'CLAIM OPEN', price: '0.0006 ETH', blk: '#12,280,538' },
 ];
 
 const PIPE_CAPTIONS = [
@@ -89,7 +89,7 @@ const DEFAULT_SEPOLIA_RECEIPT: ReceiptState = {
   source: 'SEPOLIA PROOF',
   ok: true,
   isSimulated: false,
-  txHash: '0x92ad9bc6e2b2e6435d8a13b93fe42c3c9238f41ad7f0f7f8ac7443ec4abe3a9a',
+  txHash: '0x1a318641d97eee293e8ece7d7cceec68a51102ea423a2b92b3098aff718648b6',
 };
 
 const DEFAULT_DEMO_RECEIPT: ReceiptState = {
@@ -466,7 +466,7 @@ export function AppDashboard({
     }
     if (isDefaultAuctionEnded) {
       setTxError(
-        `Sepolia Auction #1 has already ended at block #${snapshot?.endBlock.toLocaleString() ?? '12,279,897'}. Enter an open Sepolia CCA v2.1.0 auction address or switch to Demo mode.`
+        `Sepolia Auction #1 has already ended at block #${snapshot?.endBlock.toLocaleString() ?? '12,280,532'}. Enter an open Sepolia CCA v2.1.0 auction address or switch to Demo mode.`
       );
       return;
     }
@@ -768,7 +768,7 @@ export function AppDashboard({
               style={{ background: 'var(--amber-soft)', color: 'var(--amber)' }}
             >
               Sepolia Auction #1 ({shortAddr(CONTRACTS.auction)}) ended at block #
-              {snapshot ? snapshot.endBlock.toLocaleString() : '12,279,897'}. Paste an open Sepolia
+              {snapshot ? snapshot.endBlock.toLocaleString() : '12,280,532'}. Paste an open Sepolia
               Uniswap CCA v2.1.0 auction address below, or switch to Demo mode to test gas-free.
             </div>
           )}

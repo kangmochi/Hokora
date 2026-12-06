@@ -9,6 +9,7 @@ import {CCABidVaultFactory} from "../src/CCABidVaultFactory.sol";
 import {CCABidRegistry} from "../src/CCABidRegistry.sol";
 import {BidPod} from "../src/BidPod.sol";
 import {ERC721Minimal} from "../src/ERC721Minimal.sol";
+import {SafeERC20Lite} from "../src/SafeERC20Lite.sol";
 import {ICCA} from "../src/interfaces/ICCA.sol";
 
 /// @title Audit PoCs and hardening regressions for Hokora (local, offline).
@@ -479,6 +480,128 @@ contract AuditPoCTest is Test {
         assertEq(registry.ownerOf(tokenId), seller);
     }
 
+    // ================================================================ CRIT-01 — ERC-721 authorization
+
+    function test_CRIT01_outsiderThreeArgSafeTransfer_revertsAndPreservesOwnership() public {
+        (uint256 tokenId,,) = _createClaim(seller, 1 ether);
+
+        vm.prank(outsider);
+        vm.expectRevert(ERC721Minimal.NotTokenOwnerOrApproved.selector);
+        registry.safeTransferFrom(seller, outsider, tokenId);
+
+        assertEq(registry.ownerOf(tokenId), seller, "unauthorized transfer cannot move the claim");
+    }
+
+    function test_CRIT01_outsiderFourArgSafeTransfer_revertsAndPreservesOwnership() public {
+        (uint256 tokenId,,) = _createClaim(seller, 1 ether);
+
+        vm.prank(outsider);
+        vm.expectRevert(ERC721Minimal.NotTokenOwnerOrApproved.selector);
+        registry.safeTransferFrom(seller, outsider, tokenId, hex"01");
+
+        assertEq(registry.ownerOf(tokenId), seller, "unauthorized data transfer cannot move the claim");
+    }
+
+    function test_CRIT01_approvedSpender_bothSafeTransferOverloads_succeed() public {
+        (uint256 tokenId1,,) = _createClaim(seller, 1 ether);
+        (uint256 tokenId2,,) = _createClaim(seller, 1 ether);
+
+        vm.startPrank(seller);
+        registry.approve(outsider, tokenId1);
+        registry.approve(outsider, tokenId2);
+        vm.stopPrank();
+
+        vm.startPrank(outsider);
+        registry.safeTransferFrom(seller, alt, tokenId1);
+        registry.safeTransferFrom(seller, buyer, tokenId2, hex"01");
+        vm.stopPrank();
+
+        assertEq(registry.ownerOf(tokenId1), alt);
+        assertEq(registry.ownerOf(tokenId2), buyer);
+    }
+
+    function test_CRIT01_operator_bothSafeTransferOverloads_succeed() public {
+        (uint256 tokenId1,,) = _createClaim(seller, 1 ether);
+        (uint256 tokenId2,,) = _createClaim(seller, 1 ether);
+
+        vm.prank(seller);
+        registry.setApprovalForAll(outsider, true);
+
+        vm.startPrank(outsider);
+        registry.safeTransferFrom(seller, alt, tokenId1);
+        registry.safeTransferFrom(seller, buyer, tokenId2, hex"01");
+        vm.stopPrank();
+
+        assertEq(registry.ownerOf(tokenId1), alt);
+        assertEq(registry.ownerOf(tokenId2), buyer);
+    }
+
+    function test_CRIT01_outsiderTransferFrom_revertsAndPreservesOwnership() public {
+        (uint256 tokenId,,) = _createClaim(seller, 1 ether);
+
+        vm.prank(outsider);
+        vm.expectRevert(ERC721Minimal.NotTokenOwnerOrApproved.selector);
+        registry.transferFrom(seller, outsider, tokenId);
+
+        assertEq(registry.ownerOf(tokenId), seller, "unauthorized transferFrom cannot move the claim");
+    }
+
+    function test_CRIT01_approvedSpenderAndOperator_transferFrom_succeed() public {
+        (uint256 tokenId1,,) = _createClaim(seller, 1 ether);
+        (uint256 tokenId2,,) = _createClaim(seller, 1 ether);
+
+        vm.prank(seller);
+        registry.approve(outsider, tokenId1);
+        vm.prank(outsider);
+        registry.transferFrom(seller, alt, tokenId1);
+        assertEq(registry.ownerOf(tokenId1), alt);
+
+        vm.prank(seller);
+        registry.setApprovalForAll(outsider, true);
+        vm.prank(outsider);
+        registry.transferFrom(seller, buyer, tokenId2);
+        assertEq(registry.ownerOf(tokenId2), buyer);
+    }
+
+    // ================================================================ X2 — CEI + safe ERC20 hardening
+
+    function test_X2_finalize_setsFinalizedBeforeCurrencyTransfer() public {
+        new DeployPermit2().deployPermit2();
+        FinalizeObserverToken currency = new FinalizeObserverToken();
+        MockCCA ercAuction = _newAuction(address(token), address(currency));
+        CCABidVaultFactory ercFactory = new CCABidVaultFactory(address(currency));
+        CCABidRegistry r = CCABidRegistry(payable(ercFactory.REGISTRY()));
+        ercFactory.setAuctionAllowed(address(ercAuction), true);
+
+        uint128 amount = 10 ether;
+        currency.mint(seller, amount);
+        vm.startPrank(seller);
+        currency.approve(address(r), amount);
+        (uint256 tokenId, address pod, uint256 bidId) =
+            r.createPodAndBid(address(ercAuction), P2, amount, "");
+        vm.stopPrank();
+
+        ercAuction.setGraduated(true, P2);
+        ercAuction.setOutcome(bidId, 500e18, 6 ether);
+        currency.setPod(pod);
+
+        vm.roll(ercAuction.endBlock());
+        r.exit(tokenId, 0, 0);
+        currency.arm();
+        vm.roll(ercAuction.claimBlock());
+        r.finalize(tokenId);
+
+        assertTrue(currency.observedFinalized(), "finalized must be visible before the payout call");
+        assertEq(currency.balanceOf(seller), 4 ether, "currency refund still paid to holder");
+    }
+
+    function test_X2_safeERC20Lite_revertsForCodeLessToken() public {
+        SafeERC20LiteHarness harness = new SafeERC20LiteHarness();
+
+        vm.expectRevert(SafeERC20Lite.SafeERC20Failed.selector);
+        harness.safeTransfer(makeAddr("codeLessToken"), seller, 1);
+    }
+
     // ================================================================ C5 — stale listing revival
 
     function test_C5_listingClearedAfterRoundTrip() public {
@@ -669,6 +792,57 @@ contract AuditPoCTest is Test {
         assertEq(currency.balanceOf(seller), 4 ether, "no-return currency refunded");
         assertEq(outToken.balanceOf(pod), 0);
         assertEq(currency.balanceOf(pod), 0);
+    }
+}
+
+interface IFinalizedPod {
+    function finalized() external view returns (bool);
+}
+
+/// @dev Currency token that records whether BidPod.finalized was already true during payout.
+contract FinalizeObserverToken {
+    mapping(address => uint256) public balanceOf;
+    mapping(address => mapping(address => uint256)) public allowance;
+    IFinalizedPod public pod;
+    bool public armed;
+    bool public observedFinalized;
+
+    function setPod(address pod_) external {
+        pod = IFinalizedPod(pod_);
+    }
+
+    function arm() external {
+        armed = true;
+    }
+
+    function mint(address to, uint256 amount) external {
+        balanceOf[to] += amount;
+    }
+
+    function approve(address spender, uint256 amount) external returns (bool) {
+        allowance[msg.sender][spender] = amount;
+        return true;
+    }
+
+    function transfer(address to, uint256 amount) external returns (bool) {
+        if (armed) observedFinalized = pod.finalized();
+        balanceOf[msg.sender] -= amount;
+        balanceOf[to] += amount;
+        return true;
+    }
+
+    function transferFrom(address from, address to, uint256 amount) external returns (bool) {
+        uint256 allowed = allowance[from][msg.sender];
+        if (allowed != type(uint256).max) allowance[from][msg.sender] = allowed - amount;
+        balanceOf[from] -= amount;
+        balanceOf[to] += amount;
+        return true;
+    }
+}
+
+contract SafeERC20LiteHarness {
+    function safeTransfer(address token, address to, uint256 amount) external {
+        SafeERC20Lite.safeTransfer(token, to, amount);
     }
 }
 
