@@ -69,10 +69,10 @@ const INITIAL_DEMO_PODS: DemoPod[] = [
 ];
 
 const DEMO_PHASES = [
-  { pill: '01 · BIDDING', phase: 'BIDDING', price: '0.0004 ETH', blk: '#12,267,453' },
-  { pill: '02 · OUTBID / LISTED', phase: 'LISTED', price: '0.0004 ETH', blk: '#12,267,473' },
-  { pill: '03 · EXITED', phase: 'AWAITING CLAIM', price: '0.0006 ETH', blk: '#12,267,494' },
-  { pill: '04 · CLAIM OPEN', phase: 'CLAIM OPEN', price: '0.0006 ETH', blk: '#12,267,518' },
+  { pill: '01 · BIDDING', phase: 'BIDDING', price: '0.0004 ETH', blk: '#12,279,858' },
+  { pill: '02 · OUTBID / LISTED', phase: 'LISTED', price: '0.0004 ETH', blk: '#12,279,863' },
+  { pill: '03 · EXITED', phase: 'AWAITING CLAIM', price: '0.0006 ETH', blk: '#12,279,900' },
+  { pill: '04 · CLAIM OPEN', phase: 'CLAIM OPEN', price: '0.0006 ETH', blk: '#12,279,903' },
 ];
 
 const PIPE_CAPTIONS = [
@@ -89,7 +89,7 @@ const DEFAULT_SEPOLIA_RECEIPT: ReceiptState = {
   source: 'SEPOLIA PROOF',
   ok: true,
   isSimulated: false,
-  txHash: '0x1640ec84f83c4b97aaf1d44a5b979e8115c3ccd4803917528ec33024f936b717',
+  txHash: '0x92ad9bc6e2b2e6435d8a13b93fe42c3c9238f41ad7f0f7f8ac7443ec4abe3a9a',
 };
 
 const DEFAULT_DEMO_RECEIPT: ReceiptState = {
@@ -326,7 +326,7 @@ export function AppDashboard({
           address: CONTRACTS.registry,
           abi: REGISTRY_ABI,
           functionName: 'buyBidClaim',
-          args: [BigInt(tokenId), askWei],
+          args: [BigInt(tokenId), askWei, CONTRACTS.auction],
           value: askWei,
           account: walletAddress,
           chain: sepolia,
@@ -466,7 +466,7 @@ export function AppDashboard({
     }
     if (isDefaultAuctionEnded) {
       setTxError(
-        'Sepolia Auction #1 has already ended at block #12,267,490. Enter an open Sepolia CCA v2.1.0 auction address or switch to Demo mode.'
+        `Sepolia Auction #1 has already ended at block #${snapshot?.endBlock.toLocaleString() ?? '12,279,897'}. Enter an open Sepolia CCA v2.1.0 auction address or switch to Demo mode.`
       );
       return;
     }

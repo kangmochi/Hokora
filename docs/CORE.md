@@ -23,22 +23,24 @@ Pod:    Active --exit()--> Exited --finalize()--> Finalized
 
 | Contract | deployed bytes |
 |---|---|
-| `CCABidRegistry` | 8,479 |
-| `BidPod` | 4,555 |
+| `CCABidRegistry` | 9,214 |
+| `BidPod` | 4,901 |
 | `CCABidVaultFactory` | 610 |
 
 All sit under the 24,576-byte limit, leaving room for the agents' hooks.
 
 ## Test status
 
-- Fork suite `contracts/test/HokoraCore.t.sol`: **20 / 20 green**.
-- Audit regression suite `contracts/test/AuditPoC.t.sol`: **26 / 26 green**.
+- Fork suite `contracts/test/HokoraCore.t.sol`: **26 / 26 green**.
+- Audit regression suite `contracts/test/AuditPoC.t.sol`: **36 / 36 green**.
+- CCA spike suite `contracts/test/HokoraSpike.t.sol`: **5 / 5 green**.
 - Buyer policy suite `agents/src/buyerPolicy.test.ts`: **16 / 16 green**.
 
 ```bash
-export SEPOLIA_RPC_URL=https://sepolia.gateway.tenderly.co
+export SEPOLIA_RPC_URL=https://gateway.tenderly.co/public/sepolia
 cd contracts
 forge test --match-path test/HokoraCore.t.sol --fork-url "$SEPOLIA_RPC_URL"
+forge test --match-path test/HokoraSpike.t.sol --fork-url "$SEPOLIA_RPC_URL"
 forge test --match-path test/AuditPoC.t.sol
 
 cd ../agents
@@ -49,7 +51,8 @@ npx tsc --noEmit
 The fork fixture mirrors the upstream CCA harness (`AuctionBaseTest`): 1000e18 supply, 100-block
 auction, 1%/block feasibility, floor `1000<<96`, tick spacing `100<<96`, with
 `tickNumberToPriceX96` and `inputAmountForTokens` copied verbatim so clearing-price geometry
-matches the protocol's own tests.
+matches the protocol's own tests. Fork tests use the latest Sepolia block by default; set
+`FORK_BLOCK` to pin a specific archived block.
 
 | # | Scenario |
 |---|---|
@@ -73,6 +76,12 @@ matches the protocol's own tests.
 | 18 | list-then-transfer: purchase reverts (`ClaimNotListed`) |
 | 19 | finalize is self-sufficient without a manual checkpoint |
 | 20 | ERC20 currency bid through canonical Permit2 on Sepolia |
+| 21 | compliant ERC-721 receiver succeeds; empty/wrong fallback reverts `InvalidReceiver` |
+| 22 | `finalize` payout callback cannot re-enter transfer or approval |
+| 23 | `withdraw` refund callback cannot re-enter transfer or approval |
+| 24 | mid-auction exit is owner-only; post-end exit remains permissionless |
+| 25 | post-end exit succeeds without a prior manual checkpoint |
+| 26 | 3-arg `buyBidClaim` rejects the wrong expected CCA |
 
 `AuditPoC.t.sol` covers the confirmed audit findings C1–C5 and X1, including fake-CCA rejection,
 settle-then-sell attempts, no-return ERC20 settlement, ERC-721 receiver callbacks, stale-listing

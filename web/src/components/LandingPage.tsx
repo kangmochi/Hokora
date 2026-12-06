@@ -125,10 +125,10 @@ export function LandingPage({ snapshot, rpcError, onLaunchApp }: LandingPageProp
       sealTitle: '済 (Sumi) — Settled on-chain',
       sealColor: 'var(--emerald)',
       k1: 'POD ADDRESS',
-      v1: shortAddr('0x43ee092E680Cc75c10CB5243278A6F31aDc7C2fe'),
+      v1: shortAddr('0xb2e76C527E94431910Ee5C46ac8Bc16D0180ed62'),
       k2: 'TRADED AT',
       v2: '0.0004 ETH',
-      footLeft: 'Mid-auction trade blk #12267473',
+      footLeft: 'Mid-auction trade blk #12279863',
       footRight: 'Swept to Buyer ✓',
     },
     {
@@ -139,10 +139,10 @@ export function LandingPage({ snapshot, rpcError, onLaunchApp }: LandingPageProp
       sealTitle: '済 (Sumi) — Settled on-chain',
       sealColor: 'var(--emerald)',
       k1: 'POD ADDRESS',
-      v1: shortAddr('0xEDF692a34fE85752D61E9AEE05ed57d0202aBBe9'),
+      v1: shortAddr('0x7068Ec87493E0a664DAb4428d69E016ba6A1b238'),
       k2: 'HISTORICAL ASK',
       v2: '0.0008 ETH',
-      footLeft: 'Finalized blk #12267519',
+      footLeft: 'Finalized blk #12279904',
       footRight: '0 Stuck Funds ✓',
     },
     {
@@ -326,10 +326,10 @@ export function LandingPage({ snapshot, rpcError, onLaunchApp }: LandingPageProp
                 </svg>
 
                 <div className="flex justify-between text-xs mono pt-2" style={{ color: 'var(--muted)' }}>
-                  <span>Start #12267450</span>
-                  <span>Trade #473</span>
-                  <span>End #490</span>
-                  <span>Claim #495</span>
+                  <span>Start #12279857</span>
+                  <span>Trade #863</span>
+                  <span>End #897</span>
+                  <span>Claim #902</span>
                 </div>
               </div>
 

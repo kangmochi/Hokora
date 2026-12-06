@@ -9,12 +9,12 @@
 A secondary market for transferable claims on locked Continuous Clearing Auction bids.
 
 [![Live App](https://img.shields.io/badge/Live%20App-Sepolia-7B61FF?style=for-the-badge&logo=vercel&logoColor=white)](https://hokora-three.vercel.app)
-[![Etherscan](https://img.shields.io/badge/Sepolia-Etherscan-3C3C3D?style=for-the-badge&logo=ethereum&logoColor=white)](https://sepolia.etherscan.io/address/0xB21F6C0dA9eACCec14C47101C74a30A0B32682D3)
+[![Etherscan](https://img.shields.io/badge/Sepolia-Etherscan-3C3C3D?style=for-the-badge&logo=ethereum&logoColor=white)](https://sepolia.etherscan.io/address/0x21fe16Ec46A39889c3ADaFcd348eC4BA866C86a5)
 [![Docs](https://img.shields.io/badge/Docs-Readme-181717?style=for-the-badge&logo=github&logoColor=white)](docs/CORE.md)
 [![License](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](LICENSE)
 
 ![Solidity](https://img.shields.io/badge/Solidity-0.8.26-3631C4?logo=solidity)
-![Foundry](https://img.shields.io/badge/Foundry-20%2F20%20fork%20tests-brightgreen)
+![Foundry](https://img.shields.io/badge/Foundry-26%2F26%20fork%20tests-brightgreen)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![Vercel](https://img.shields.io/badge/Deployed-Vercel-000000?logo=vercel)
@@ -36,8 +36,8 @@ After settlement, the current claim holder receives the tokens and/or refund. Ou
 - **Transferable claims:** ERC-721 claims can be listed, bought, and transferred mid-auction.
 - **Griefing-resistant settlement:** permissionless exit/claim cannot steal or strand funds.
 - **Deterministic agents:** TypeScript seller, buyer, and settlement agents with explicit budget caps.
-- **Sepolia demo:** full on-chain E2E proof with 19 recorded transactions from the original pre-audit fixture.
-- **Production-minded tests:** 20 fork tests, 26 audit regression tests, and 16 buyer policy tests covering reentrancy, stale listings, outsider exits, Permit2, and checkpoint ordering.
+- **Sepolia demo:** full on-chain E2E proof from the post-hardening deployment with three bids, a mid-auction trade, and verified settlement payouts.
+- **Production-minded tests:** 26 fork tests, 36 audit regression tests, 5 CCA spike tests, and 16 buyer policy tests covering reentrancy, stale listings, outsider exits, Permit2, and checkpoint ordering.
 
 ## Architecture
 
@@ -53,28 +53,32 @@ flowchart LR
     Web[React dashboard] --> Registry
 ```
 
-## Sepolia demo deployment (pre-audit fixture)
+## Sepolia demo deployment
 
-> The addresses below belong to the original hackathon demo. Current `main` includes post-audit
-> security fixes and has not been redeployed; this fixture is retained as reproducible E2E evidence.
+The current deployment includes the C1–C5/X1 hardening, expected-CCA purchases, and fresh E2E evidence.
 
 | Contract | Address | Explorer |
 |---|---|---|
-| CCABidVaultFactory | [`0xd530740eF655684c6F68816406Bd11a7Ff9Aa447`](https://sepolia.etherscan.io/address/0xd530740eF655684c6F68816406Bd11a7Ff9Aa447) | [Etherscan](https://sepolia.etherscan.io/address/0xd530740eF655684c6F68816406Bd11a7Ff9Aa447) |
-| CCABidRegistry | [`0xB21F6C0dA9eACCec14C47101C74a30A0B32682D3`](https://sepolia.etherscan.io/address/0xB21F6C0dA9eACCec14C47101C74a30A0B32682D3) | [Etherscan](https://sepolia.etherscan.io/address/0xB21F6C0dA9eACCec14C47101C74a30A0B32682D3) |
-| BidPod implementation | [`0x37B013aae506d7D28c89B566B1ccf55E125Ff77a`](https://sepolia.etherscan.io/address/0x37B013aae506d7D28c89B566B1ccf55E125Ff77a) | [Etherscan](https://sepolia.etherscan.io/address/0x37B013aae506d7D28c89B566B1ccf55E125Ff77a) |
-| DemoToken | [`0xD64607D2fBC8B4761F04964C18850CB8D5B1d732`](https://sepolia.etherscan.io/address/0xD64607D2fBC8B4761F04964C18850CB8D5B1d732) | [Etherscan](https://sepolia.etherscan.io/address/0xD64607D2fBC8B4761F04964C18850CB8D5B1d732) |
-| CCA auction | [`0x6a8ACEa22D75BBEB7CC5CFa73140f9f6952a3289`](https://sepolia.etherscan.io/address/0x6a8ACEa22D75BBEB7CC5CFa73140f9f6952a3289) | [Etherscan](https://sepolia.etherscan.io/address/0x6a8ACEa22D75BBEB7CC5CFa73140f9f6952a3289) |
+| CCABidVaultFactory | [`0xa89b423B3eED449258Cad11dc6C58Be433182884`](https://sepolia.etherscan.io/address/0xa89b423B3eED449258Cad11dc6C58Be433182884) | [Etherscan](https://sepolia.etherscan.io/address/0xa89b423B3eED449258Cad11dc6C58Be433182884) |
+| CCABidRegistry | [`0x21fe16Ec46A39889c3ADaFcd348eC4BA866C86a5`](https://sepolia.etherscan.io/address/0x21fe16Ec46A39889c3ADaFcd348eC4BA866C86a5) | [Etherscan](https://sepolia.etherscan.io/address/0x21fe16Ec46A39889c3ADaFcd348eC4BA866C86a5) |
+| BidPod implementation | [`0x6D1bd012C69d8E74de4144226cB1e72572AB357F`](https://sepolia.etherscan.io/address/0x6D1bd012C69d8E74de4144226cB1e72572AB357F) | [Etherscan](https://sepolia.etherscan.io/address/0x6D1bd012C69d8E74de4144226cB1e72572AB357F) |
+| DemoToken | [`0x68B50547C2ae2AFD9Dfa9294Ec89f5EA60C53281`](https://sepolia.etherscan.io/address/0x68B50547C2ae2AFD9Dfa9294Ec89f5EA60C53281) | [Etherscan](https://sepolia.etherscan.io/address/0x68B50547C2ae2AFD9Dfa9294Ec89f5EA60C53281) |
+| CCA auction | [`0x8086B1de9c37FFA46825283040358Cb459eD009C`](https://sepolia.etherscan.io/address/0x8086B1de9c37FFA46825283040358Cb459eD009C) | [Etherscan](https://sepolia.etherscan.io/address/0x8086B1de9c37FFA46825283040358Cb459eD009C) |
 
-Auction window: start block **12267450**, end block **12267490**, claim block **12267495**.
+Source code has matching runtime and creation bytecode on Sourcify for the
+[factory](https://repo.sourcify.dev/11155111/0xa89b423B3eED449258Cad11dc6C58Be433182884),
+[registry](https://repo.sourcify.dev/11155111/0x21fe16Ec46A39889c3ADaFcd348eC4BA866C86a5), and
+[BidPod implementation](https://repo.sourcify.dev/11155111/0x6D1bd012C69d8E74de4144226cB1e72572AB357F).
+
+Auction window: start block **12279857**, end block **12279897**, claim block **12279902**.
 
 ### E2E proof
 
 - **3 bids:** two claims through the registry and one rival bid directly on the CCA.
-- **Mid-auction trade:** `tradeBlock 12267473 < endBlock 12267490`.
+- **Mid-auction trade:** `tradeBlock 12279863 < endBlock 12279897`.
 - **Distinct counterparties:** buyer and seller are different wallets.
 - **Settled claims:** both claims reached `Settled` after `exit` + `finalize`.
-- **Payout verified:** buyer and seller each received `27027027027027027027027` demo tokens.
+- **Payout verified:** buyer and seller each received `25641025641025641025641` demo tokens.
 
 Full machine-readable record with all 19 transaction hashes, block numbers, and Etherscan links: [`deployments/sepolia.json`](deployments/sepolia.json).
 
@@ -83,12 +87,12 @@ Full machine-readable record with all 19 transaction hashes, block numbers, and 
 
 | Step | Etherscan |
 |---|---|
-| Deploy factory + registry + pod implementation | [tx](https://sepolia.etherscan.io/tx/0x078ad201b131fd01c5e9b31cf78cf3e4b0958556e4ef0bd41818be140aa2e976) |
-| Deploy demo token | [tx](https://sepolia.etherscan.io/tx/0xc7d2efb8f95f8fe4017027f23db7ade5230a9d584055c3283c090ee7d3f51ac9) |
-| Create CCA auction | [tx](https://sepolia.etherscan.io/tx/0x2e020825fa7809194f6332ec6c7464a203ae567f500bdd4e7f781769ca6cca56) |
-| Buy claim A mid-auction | [tx](https://sepolia.etherscan.io/tx/0x1640ec84f83c4b97aaf1d44a5b979e8115c3ccd4803917528ec33024f936b717) |
-| Finalize claim A | [tx](https://sepolia.etherscan.io/tx/0xf95e8a8a6241502ea8ee981d004e9bca042f7c3c0ec1b9a3ca9d9200c5aa21e4) |
-| Finalize claim B | [tx](https://sepolia.etherscan.io/tx/0x0bfb768265a41f76301f363e253fef2a96de34d2efc47fed9f2c9c3007eecda1) |
+| Deploy factory + registry + pod implementation | [tx](https://sepolia.etherscan.io/tx/0xac9cef982b01225984f898738379aea7a1d39fcad08ee480bf3e9720a2c73eed) |
+| Deploy demo token | [tx](https://sepolia.etherscan.io/tx/0xc75c91fc2fc7ba0dab33f24d76cf3363cb6837cfb2bbb64047b8240e32682268) |
+| Create CCA auction | [tx](https://sepolia.etherscan.io/tx/0xdcf6df7d40782d08ff68ebec39148ba6cd3b8353e89675835a3d14b4c59c3286) |
+| Buy claim A mid-auction | [tx](https://sepolia.etherscan.io/tx/0x92ad9bc6e2b2e6435d8a13b93fe42c3c9238f41ad7f0f7f8ac7443ec4abe3a9a) |
+| Finalize claim A | [tx](https://sepolia.etherscan.io/tx/0x285c763817597f58ae5175c3c5004d4d45344dc0e99a3ed2114da5b0bd7a6240) |
+| Finalize claim B | [tx](https://sepolia.etherscan.io/tx/0x479925cd649de47308bf79844ee4a3ff6799e5fcd68fa21ec9840f1dbc89028d) |
 
 </details>
 
@@ -97,7 +101,7 @@ Full machine-readable record with all 19 transaction hashes, block numbers, and 
 | Layer | Technologies |
 |---|---|
 | Smart contracts | Solidity 0.8.26, Foundry, canonical Uniswap CCA v2.1.0 |
-| Contract tests | 20 Sepolia fork tests + 26 audit regression tests |
+| Contract tests | 26 Sepolia fork tests + 36 audit regression tests + 5 CCA spike tests |
 | Agents | TypeScript, viem, deterministic EOA signing |
 | Web app | React 19, TypeScript, Vite, Tailwind CSS |
 | Deployment | Ethereum Sepolia, Vercel |
@@ -110,15 +114,18 @@ Full machine-readable record with all 19 transaction hashes, block numbers, and 
 git clone https://github.com/kangmochi/Hokora.git
 cd Hokora
 
-# Install pinned Foundry libraries and submodules
+# Install pinned Foundry libraries
 bash install.sh
 
-# 20/20 fork tests
-export SEPOLIA_RPC_URL=https://sepolia.gateway.tenderly.co
+# 26/26 fork tests
+export SEPOLIA_RPC_URL=https://gateway.tenderly.co/public/sepolia
 cd contracts
 forge test --match-path test/HokoraCore.t.sol --fork-url "$SEPOLIA_RPC_URL"
 
-# 26/26 audit regression tests
+# 5/5 CCA spike tests
+forge test --match-path test/HokoraSpike.t.sol --fork-url "$SEPOLIA_RPC_URL"
+
+# 36/36 audit regression tests
 forge test --match-path test/AuditPoC.t.sol
 
 # Agents typecheck + 16/16 buyer policy tests
@@ -153,7 +160,7 @@ The web app reads deployment defaults from `web/.env.example`. Copy it to `.env.
 ```text
 contracts/          Foundry workspace and canonical CCA v2.1.0 dependency
   src/              CCABidRegistry, BidPod, CCABidVaultFactory, ERC721Minimal
-  test/             20 fork tests + 26 audit regression tests
+  test/             26 fork tests + 36 audit regressions + 5 CCA spike tests
   script/           Deploy.s.sol + Smoke.s.sol
 agents/             Deterministic seller / buyer / settlement agents + E2E fixture
 web/                React + Vite dashboard and landing page
