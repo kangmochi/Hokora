@@ -46,8 +46,8 @@ The NFT is never burned in `exit`, so a claim can keep trading up to settlement.
 
 ## D6 — Plain EOA buyer with a local budget cap
 
-The buyer agent signs and sends `buyBidClaim` from a plain EOA. It enforces `maxAskPrice`, a local
-budget cap, exact-ask slippage, self-purchase protection, and on-chain bid policy checks before
+The buyer agent signs and sends the 3-arg `buyBidClaim` from a plain EOA. It enforces `maxAskPrice`, a local
+budget cap, exact-ask slippage, self-purchase protection, the expected CCA, and on-chain bid policy checks before
 signing. This keeps the execution path deterministic and compatible with canonical CCA auctions.
 
 ## D7 — Security review gates
@@ -58,6 +58,6 @@ listing invalidation. The audit regression suite must remain green in CI.
 
 ## D8 — Transparent demo deployment
 
-The Sepolia addresses in the README are the original hackathon demo fixture. Current `main`
-includes post-audit security fixes and has not been redeployed; the README states this explicitly
-so the demo is not mistaken for the hardened deployment.
+The Sepolia addresses in the README are the fresh post-hardening demo deployment. The machine-readable
+proof in `deployments/sepolia.json` records three bids, a mid-auction trade between distinct wallets,
+exit + finalize, settlement events, and verified token payouts.
