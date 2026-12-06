@@ -3,7 +3,7 @@
 ## Supported versions
 
 The `main` branch receives security fixes. The Sepolia deployment linked in the README is the
-original pre-audit hackathon demo and is not the current hardened implementation.
+current post-hardening demo deployment; it is testnet software, not an audited production release.
 
 ## Reporting a vulnerability
 
