@@ -52,6 +52,8 @@ export const REGISTRY_ABI = [
   { type: 'function', name: 'ownerOf', stateMutability: 'view', inputs: [{ name: 'tokenId', type: 'uint256' }], outputs: [{ type: 'address' }] },
   { type: 'function', name: 'podOf', stateMutability: 'view', inputs: [{ name: 'tokenId', type: 'uint256' }], outputs: [{ type: 'address' }] },
   { type: 'function', name: 'allowedAuction', stateMutability: 'view', inputs: [{ name: 'auction', type: 'address' }], outputs: [{ type: 'bool' }] },
+  { type: 'function', name: 'OWNER', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
+  { type: 'function', name: 'POD_IMPL', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
   { type: 'function', name: 'CURRENCY', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
   { type: 'function', name: 'claims', stateMutability: 'view', inputs: [{ name: 'tokenId', type: 'uint256' }], outputs: [
     { name: 'pod', type: 'address' }, { name: 'askPrice', type: 'uint256' }, { name: 'listed', type: 'bool' },
@@ -65,6 +67,12 @@ export const REGISTRY_ABI = [
   { type: 'event', name: 'ClaimPurchased', inputs: [
     { indexed: true, name: 'tokenId', type: 'uint256' }, { indexed: true, name: 'seller', type: 'address' },
     { indexed: true, name: 'buyer', type: 'address' }, { indexed: false, name: 'price', type: 'uint256' }] },
+  { type: 'event', name: 'ClaimSettled', inputs: [
+    { indexed: true, name: 'tokenId', type: 'uint256' }, { indexed: true, name: 'holder', type: 'address' },
+    { indexed: false, name: 'tokensOut', type: 'uint256' }, { indexed: false, name: 'currencyOut', type: 'uint256' }] },
+  { type: 'event', name: 'ClaimRefunded', inputs: [
+    { indexed: true, name: 'tokenId', type: 'uint256' }, { indexed: true, name: 'holder', type: 'address' },
+    { indexed: false, name: 'currencyOut', type: 'uint256' }] },
 ] as const;
 
 export const CCA_ABI = [
@@ -83,6 +91,9 @@ export const CCA_ABI = [
   { type: 'event', name: 'CheckpointUpdated', inputs: [
     { indexed: false, name: 'blockNumber', type: 'uint256' }, { indexed: false, name: 'clearingPriceQ96', type: 'uint256' },
     { indexed: false, name: 'cumulativeMps', type: 'uint24' }] },
+  { type: 'event', name: 'BidSubmitted', inputs: [
+    { indexed: true, name: 'id', type: 'uint256' }, { indexed: true, name: 'owner', type: 'address' },
+    { indexed: false, name: 'priceQ96', type: 'uint256' }, { indexed: false, name: 'amount', type: 'uint128' }] },
 ] as const;
 
 export const POD_ABI = [

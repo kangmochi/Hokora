@@ -11,6 +11,7 @@ import {
   REGISTRY_ABI,
   CCA_ABI,
   POD_ABI,
+  ERC20_ABI,
   publicClient,
   getClaim,
   getBid,
@@ -171,15 +172,17 @@ if ((!resume || !claimBBeforeList.listed) && await publicClient.readContract({ a
 }
 
 const buyerPk = process.env.BUYER_PRIVATE_KEY;
+let buyerAddress: Address | null = null;
 if (!buyerPk) {
   log('e2e', 'BUYER_PRIVATE_KEY missing — skipping the purchase step');
 } else {
   const buyer = wallet('BUYER_PRIVATE_KEY');
+  buyerAddress = buyer.account.address;
   const currentOwner = await publicClient.readContract({ address: registry, abi: REGISTRY_ABI, functionName: 'ownerOf', args: [1n] });
   if (!resume || currentOwner === account.address) {
     await send('buyClaimA_midAuction', () =>
       buyer.client.writeContract({
-        address: registry, abi: REGISTRY_ABI, functionName: 'buyBidClaim', args: [1n, askA], value: askA,
+        address: registry, abi: REGISTRY_ABI, functionName: 'buyBidClaim', args: [1n, askA, auction], value: askA,
       }));
   } else {
     log('e2e', 'resume: claim A already purchased');
@@ -275,21 +278,86 @@ for (const [label, tokenId] of [['A', 1n], ['B', 2n]] as const) {
 }
 
 // ---------------------------------------------------------------- record
+const [factory, podImplementation, demoToken] = await Promise.all([
+  publicClient.readContract({ address: registry, abi: REGISTRY_ABI, functionName: 'OWNER' }),
+  publicClient.readContract({ address: registry, abi: REGISTRY_ABI, functionName: 'POD_IMPL' }),
+  publicClient.readContract({ address: auction, abi: CCA_ABI, functionName: 'token' }),
+]);
+const [claimA, claimB] = await Promise.all([getClaim(registry, 1n), getClaim(registry, 2n)]);
+const stateNames = ['None', 'Active', 'ExitedAwaitingClaim', 'Settled', 'Refunded'] as const;
+const buyerTokenBalance = buyerAddress
+  ? await publicClient.readContract({ address: demoToken, abi: ERC20_ABI, functionName: 'balanceOf', args: [buyerAddress] })
+  : 0n;
+const sellerTokenBalance = await publicClient.readContract({
+  address: demoToken, abi: ERC20_ABI, functionName: 'balanceOf', args: [account.address],
+});
+
+const bidSubmittedEvent = CCA_ABI.find((x) => x.type === 'event' && x.name === 'BidSubmitted')!;
+const bidSubmittedTopic = toEventSelector(bidSubmittedEvent);
+const bidEvents = (await publicClient.getLogs({ address: auction, fromBlock: start, toBlock: 'latest' }))
+  .filter((l) => l.topics[0] === bidSubmittedTopic)
+  .map((l) => decodeEventLog({ abi: CCA_ABI, data: l.data, topics: l.topics }).args as {
+    id: bigint; owner: Address; priceQ96: bigint; amount: bigint;
+  });
+const rivalBid = bidEvents.find((e) => e.owner.toLowerCase() === rivalAddress.toLowerCase());
+
+const settledEvent = REGISTRY_ABI.find((x) => x.type === 'event' && x.name === 'ClaimSettled')!;
+const settledTopic = toEventSelector(settledEvent);
+const settlementEvents = (await publicClient.getLogs({ address: registry, fromBlock: start, toBlock: 'latest' }))
+  .filter((l) => l.topics[0] === settledTopic)
+  .map((l) => decodeEventLog({ abi: REGISTRY_ABI, data: l.data, topics: l.topics }).args as {
+    tokenId: bigint; holder: Address; tokensOut: bigint; currencyOut: bigint;
+  });
+
+const transactions: Record<string, { hash: string; blockNumber: number; status: string; link: string }> = {};
+for (const [label, hash] of Object.entries(txs)) {
+  const receipt = await publicClient.getTransactionReceipt({ hash: hash as `0x${string}` });
+  transactions[label] = {
+    hash,
+    blockNumber: Number(receipt.blockNumber),
+    status: receipt.status,
+    link: `https://sepolia.etherscan.io/tx/${hash}`,
+  };
+}
+
 const record = {
   network: 'sepolia',
   chainId: 11155111,
-  auction,
-  registry,
-  deployer: account.address,
-  rival: rivalAddress,
-  auctionWindow: { start: Number(start), end: Number(end), claimBlock: Number(claimBlock) },
-  bids: { A: Number(bidA), B: Number(bidB) },
+  contracts: { factory, registry, podImplementation, demoToken, auction },
+  participants: {
+    deployer: account.address,
+    seller: account.address,
+    buyer: buyerAddress,
+    rival: rivalAddress,
+  },
+  auctionWindow: { startBlock: Number(start), endBlock: Number(end), claimBlock: Number(claimBlock) },
+  bids: { A: Number(bidA), B: Number(bidB), C: rivalBid ? Number(rivalBid.id) : null },
   asks: { A: eth(askA), B: eth(askB) },
-  tradeProof: { tradeBlock: Number(tradeBlock), endBlock: Number(end), midAuction: tradeBlock < end },
-  txExplorer: Object.fromEntries(
-    Object.entries(txs).map(([k, v]) => [k, `https://sepolia.etherscan.io/tx/${v}`]),
-  ),
-  txs,
+  tradeProof: {
+    tradeBlock: Number(tradeBlock),
+    endBlock: Number(end),
+    midAuction: tradeBlock < end,
+    buyer: buyerAddress,
+    seller: account.address,
+    sameWallet: buyerAddress ? buyerAddress.toLowerCase() === account.address.toLowerCase() : null,
+  },
+  claims: {
+    A: { pod: claimA.pod, state: claimA.state, stateName: stateNames[claimA.state] },
+    B: { pod: claimB.pod, state: claimB.state, stateName: stateNames[claimB.state] },
+  },
+  settlementProof: {
+    buyerDemoTokenBalance: buyerTokenBalance.toString(),
+    sellerDemoTokenBalance: sellerTokenBalance.toString(),
+    events: settlementEvents.map((e) => ({
+      tokenId: Number(e.tokenId),
+      holder: e.holder,
+      tokensOut: e.tokensOut.toString(),
+      currencyOut: e.currencyOut.toString(),
+      currencyOutEth: eth(e.currencyOut),
+    })),
+  },
+  transactions,
+  txExplorer: Object.fromEntries(Object.entries(transactions).map(([k, v]) => [k, v.link])),
   at: new Date().toISOString(),
 };
 

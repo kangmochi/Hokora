@@ -47,3 +47,6 @@ npx tsx src/e2e.ts        <auction> <registry> [out.json]
 
 Set `RESUME=1` to skip bids/listings/purchases that already landed on-chain. The script recovers bid ids
 and the purchase block from events, then continues with `exit` + `finalize`.
+
+The proof record includes contract addresses, distinct participant wallets, all three bid ids, pod
+addresses, claim states, transaction receipts, settlement events, and final demo-token balances.
