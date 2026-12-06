@@ -7,8 +7,12 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 
 if ! command -v forge >/dev/null; then
-  echo "Foundry is required: curl -L https://foundry.paradigm.xyz | bash && foundryup" >&2
-  exit 1
+  if [ -x "$HOME/.foundry/bin/forge" ]; then
+    export PATH="$HOME/.foundry/bin:$PATH"
+  else
+    echo "Foundry is required: curl -L https://foundry.paradigm.xyz | bash && foundryup" >&2
+    exit 1
+  fi
 fi
 
 # Upstream CCA dependencies declare some GitHub submodules over SSH.
