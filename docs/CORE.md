@@ -37,7 +37,7 @@ All sit under the 24,576-byte limit, leaving room for the agents' hooks.
 - Buyer policy suite `agents/src/buyerPolicy.test.ts`: **16 / 16 green**.
 
 ```bash
-export SEPOLIA_RPC_URL=https://gateway.tenderly.co/public/sepolia
+export SEPOLIA_RPC_URL=https://ethereum-sepolia-rpc.publicnode.com
 cd contracts
 forge test --match-path test/HokoraCore.t.sol --fork-url "$SEPOLIA_RPC_URL"
 forge test --match-path test/HokoraSpike.t.sol --fork-url "$SEPOLIA_RPC_URL"

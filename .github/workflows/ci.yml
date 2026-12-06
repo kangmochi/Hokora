@@ -27,7 +27,7 @@ jobs:
       - name: Run Sepolia fork tests
         working-directory: contracts
         env:
-          SEPOLIA_RPC_URL: ${{ vars.SEPOLIA_RPC_URL || 'https://gateway.tenderly.co/public/sepolia' }}
+          SEPOLIA_RPC_URL: ${{ vars.SEPOLIA_RPC_URL || 'https://ethereum-sepolia-rpc.publicnode.com' }}
         run: |
           forge test --match-path test/HokoraCore.t.sol --fork-url "$SEPOLIA_RPC_URL"
           forge test --match-path test/HokoraSpike.t.sol --fork-url "$SEPOLIA_RPC_URL"
