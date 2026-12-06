@@ -11,14 +11,11 @@ import {BidPod} from "../src/BidPod.sol";
 import {ERC721Minimal} from "../src/ERC721Minimal.sol";
 import {ICCA} from "../src/interfaces/ICCA.sol";
 
-/// @title Audit PoCs for Hokora (local, offline).
-/// @dev The real CCA (lib/cca/src/ContinuousClearingAuction.sol) cannot be compiled in this checkout:
-///      its dependency lib/cca/lib/v4-periphery/lib/v4-core is an empty (uninitialised) submodule, so
-///      `ProtocolFeeLib`'s import of uniswap v4-core fails. `MockCCA` below reproduces the parts of the
-///      CCA v2.1.0 surface Hokora touches. Its ERC20 pull is a line-for-line copy of
-///      ContinuousClearingAuction.submitBid (L475-L480) using the same solady
-///      `SafeTransferLib.permit2TransferFrom`, executed against the canonical Permit2 runtime bytecode
-///      etched at 0x000000000022D473030F116dDEE9F6B43aC78BA3 (permit2/test/utils/DeployPermit2.sol).
+/// @title Audit PoCs and hardening regressions for Hokora (local, offline).
+/// @dev `MockCCA` reproduces the CCA v2.1.0 surface Hokora touches so these tests stay deterministic
+///      and RPC-free. Its ERC20 pull is a line-for-line copy of ContinuousClearingAuction.submitBid
+///      using the same solady `SafeTransferLib.permit2TransferFrom`, executed against the canonical
+///      Permit2 runtime bytecode etched by permit2/test/utils/DeployPermit2.sol.
 contract AuditPoCTest is Test {
     address constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
     uint256 constant P2 = 1100 << 96; // "tick 2" price
@@ -72,6 +69,106 @@ contract AuditPoCTest is Test {
 
     function _listing(uint256 id) internal view returns (bool listed, uint256 askPrice, address listedSeller) {
         (, askPrice, listed,, listedSeller) = registry.claims(id);
+    }
+
+    // ================================================================ SC-01/02/03 — hardening regressions
+
+    function test_SC01_safeTransfer_acceptsReceiverWithTrailingBytes() public {
+        (uint256 tokenId,,) = _createClaim(seller, 1 ether);
+        LongReturnReceiver receiver = new LongReturnReceiver();
+
+        vm.prank(seller);
+        registry.safeTransferFrom(seller, address(receiver), tokenId);
+        assertEq(registry.ownerOf(tokenId), address(receiver));
+    }
+
+    function test_SC02_zeroAmount_revertsBeforeClone() public {
+        uint256 nextBefore = registry.nextTokenId();
+        vm.prank(seller);
+        vm.expectRevert(CCABidRegistry.IncorrectPayment.selector);
+        registry.createPodAndBid(address(auction), P2, 0, "");
+
+        assertEq(registry.nextTokenId(), nextBefore);
+        assertEq(registry.totalSupply(), 0);
+    }
+
+    function test_SC02_allowlistedEOA_revertsInvalidAuction() public {
+        address eoa = makeAddr("notAContract");
+        factory.setAuctionAllowed(eoa, true);
+
+        vm.deal(seller, 1 ether);
+        vm.prank(seller);
+        vm.expectRevert(CCABidRegistry.InvalidAuction.selector);
+        registry.createPodAndBid{value: 1 ether}(eoa, P2, 1 ether, "");
+    }
+
+    function test_SC02_wrongBidOwner_revertsAndDoesNotMint() public {
+        auction.setBidOwnerOverride(outsider, true);
+        vm.deal(seller, 1 ether);
+        vm.prank(seller);
+        vm.expectRevert(BidPod.InvalidBidOwner.selector);
+        registry.createPodAndBid{value: 1 ether}(address(auction), P2, 1 ether, "");
+
+        assertEq(registry.totalSupply(), 0);
+        assertEq(registry.nextTokenId(), 1);
+    }
+
+    function test_SC02_threeArgBuy_wrongAuction_reverts() public {
+        (uint256 tokenId,,) = _createClaim(seller, 1 ether);
+        vm.prank(seller);
+        registry.list(tokenId, 1 ether);
+
+        vm.deal(buyer, 1 ether);
+        vm.prank(buyer);
+        vm.expectRevert(CCABidRegistry.WrongAuction.selector);
+        registry.buyBidClaim{value: 1 ether}(tokenId, 1 ether, makeAddr("wrongCCA"));
+    }
+
+    function test_SC03_reentrantReceiver_cannotTransferFromCallback() public {
+        (uint256 tokenId,,) = _createClaim(seller, 1 ether);
+        ReentrantReceiver receiver = new ReentrantReceiver(registry, outsider);
+
+        vm.prank(seller);
+        registry.safeTransferFrom(seller, address(receiver), tokenId);
+
+        assertFalse(receiver.reentered(), "callback transfer was rejected");
+        assertEq(registry.ownerOf(tokenId), address(receiver), "ownership stays with receiver");
+    }
+
+    function test_SC05_exitCheckpointsBeforeGraduationRead() public {
+        (uint256 tokenId,, uint256 bidId) = _createClaim(seller, 10 ether);
+        auction.setGraduated(true, P2);
+        auction.setOutcome(bidId, 500e18, 6 ether);
+        auction.setRequireCheckpoint(true);
+
+        _end();
+        registry.exit(tokenId, 0, 0);
+        assertTrue(auction.checkpointed(), "exit checkpointed before graduation read");
+    }
+
+    function test_SC05_withdrawCheckpointsBeforeGraduationRead() public {
+        (uint256 tokenId,,) = _createClaim(seller, 5 ether);
+        auction.setGraduated(false, 0);
+        auction.setRequireCheckpoint(true);
+
+        _end();
+        registry.withdraw(tokenId);
+        assertTrue(auction.checkpointed(), "withdraw checkpointed before graduation read");
+    }
+
+    function test_SC06_implementationIsLocked() public {
+        BidPod implementation = new BidPod();
+        assertEq(implementation.registry(), address(1));
+    }
+
+    function test_SC06_firstBidIdZeroStillMarksSubmitted() public {
+        (, address pod,) = _createClaim(seller, 1 ether);
+        assertEq(BidPod(payable(pod)).bidId(), 0, "first CCA bid id is zero");
+        assertTrue(BidPod(payable(pod)).bidSubmitted());
+
+        vm.prank(address(registry));
+        vm.expectRevert(BidPod.BidAlreadyWithdrawn.selector);
+        BidPod(payable(pod)).submitWrappedBid(P2, 1 ether, "");
     }
 
     // ================================================================ C1 — ERC20 currency path
@@ -272,6 +369,7 @@ contract AuditPoCTest is Test {
         assertEq(currencyOut, 4 ether);
 
         assertFalse(holder.sold(), "NFT cannot be sold inside the ETH callback");
+        assertFalse(holder.approved(), "approval reentrancy was rejected");
         assertEq(token.balanceOf(address(holder)), 500e18, "holder got the tokens");
         assertEq(address(holder).balance, 4 ether, "holder got only the refund");
         assertEq(victim.balance, 0, "victim did not pay");
@@ -297,6 +395,7 @@ contract AuditPoCTest is Test {
         holder.arm(tokenId);
         assertEq(registry.withdraw(tokenId), 5 ether);
         assertFalse(holder.sold(), "NFT cannot be sold inside the ETH callback");
+        assertFalse(holder.approved(), "approval reentrancy was rejected");
         assertEq(address(holder).balance, 5 ether, "holder got only the refund");
         assertEq(victim.balance, 0, "victim did not pay");
         assertEq(book.offerAmt(tokenId), 4 ether, "offer remains recorded");
@@ -479,14 +578,15 @@ contract AuditPoCTest is Test {
         auction.setOutcome(bidId, 500e18, 6 ether);
         auction.setValidHints(bidId, 1_010, 1_020);
 
-        vm.startPrank(outsider);
-        vm.expectRevert(); // mid-auction, not outbid: exitPartiallyFilledBid with outbid=0 needs end
+        vm.prank(outsider);
+        vm.expectRevert(CCABidRegistry.NotClaimOwner.selector);
         registry.exit(tokenId, 0, 0);
+        vm.prank(seller);
         vm.expectRevert(MockCCA.InvalidHint.selector);
         registry.exit(tokenId, 1_009, 1_020);
-        vm.expectRevert(CCABidRegistry.AuctionGraduated.selector);
+        vm.prank(outsider);
+        vm.expectRevert(CCABidRegistry.SettlementTooEarly.selector);
         registry.withdraw(tokenId);
-        vm.stopPrank();
         assertEq(uint256(_state(tokenId)), uint256(CCABidRegistry.ClaimState.Active), "still Active");
         assertEq(BidPod(payable(registry.podOf(tokenId))).exited(), false);
 
@@ -497,9 +597,9 @@ contract AuditPoCTest is Test {
         vm.expectRevert(CCABidRegistry.SettlementTooEarly.selector);
         registry.withdraw(t2);
 
-        // correct hints succeed and every wei still ends up with the holder
+        // the owner may exit mid-auction with valid outbid hints; outsiders may finalize later
         auction.setGraduated(true, P2);
-        vm.prank(outsider);
+        vm.prank(seller);
         registry.exit(tokenId, 1_010, 1_020);
         _openClaims();
         vm.prank(outsider);
@@ -591,15 +691,20 @@ contract MockCCA {
     error CannotPartiallyExitBidBeforeGraduation();
     error InvalidHint();
     error NotClaimable();
+    error CheckpointRequired();
 
     address public immutable token;
     address public immutable currency;
     uint64 public immutable startBlock;
     uint64 public immutable endBlock;
     uint64 public immutable claimBlock;
-    bool public isGraduated;
-    uint256 public clearingPrice;
+    bool internal _isGraduated;
+    bool public requireCheckpoint;
+    bool public checkpointed;
+    uint256 internal _clearingPrice;
     uint256 nextBidId;
+    address public bidOwnerOverride;
+    bool public useBidOwnerOverride;
     mapping(uint256 => ICCA.Bid) internal _bids;
     mapping(uint256 => uint256) outcomeFill;
     mapping(uint256 => uint256) outcomeSpent;
@@ -614,13 +719,33 @@ contract MockCCA {
     }
 
     function setGraduated(bool g, uint256 cp) external {
-        isGraduated = g;
-        clearingPrice = cp;
+        _isGraduated = g;
+        _clearingPrice = cp;
+    }
+
+    function setBidOwnerOverride(address owner, bool enabled) external {
+        bidOwnerOverride = owner;
+        useBidOwnerOverride = enabled;
+    }
+
+    function setRequireCheckpoint(bool required) external {
+        requireCheckpoint = required;
+        checkpointed = false;
     }
 
     function setOutcome(uint256 id, uint256 fill, uint256 spent) external {
         outcomeFill[id] = fill;
         outcomeSpent[id] = spent;
+    }
+
+    function isGraduated() external view returns (bool) {
+        if (requireCheckpoint && !checkpointed) revert CheckpointRequired();
+        return _isGraduated;
+    }
+
+    function clearingPrice() external view returns (uint256) {
+        if (requireCheckpoint && !checkpointed) revert CheckpointRequired();
+        return _clearingPrice;
     }
 
     function setValidHints(uint256 id, uint64 lastFull, uint64 outbid) external {
@@ -641,22 +766,23 @@ contract MockCCA {
             SafeTransferLib.permit2TransferFrom(currency, msg.sender, address(this), amount);
         }
         id = nextBidId++;
-        _bids[id] = ICCA.Bid(uint64(block.number), 0, 0, maxPrice, owner, uint256(amount) << 96, 0);
+        address bidOwner = useBidOwnerOverride ? bidOwnerOverride : owner;
+        _bids[id] = ICCA.Bid(uint64(block.number), 0, 0, maxPrice, bidOwner, uint256(amount) << 96, 0);
     }
 
     function exitBid(uint256 id) external {
         if (block.number < endBlock) revert AuctionNotOver();
         ICCA.Bid storage b = _bids[id];
         if (b.exitedBlock != 0) revert BidAlreadyExited();
-        if (!isGraduated) return _exit(id, 0, 0);
-        if (b.maxPrice <= clearingPrice) revert CannotExitBid();
+        if (!_isGraduated) return _exit(id, 0, 0);
+        if (b.maxPrice <= _clearingPrice) revert CannotExitBid();
         _exit(id, outcomeFill[id], outcomeSpent[id]);
     }
 
     function exitPartiallyFilledBid(uint256 id, uint64 lastFull, uint64 outbid) external {
         ICCA.Bid storage b = _bids[id];
         if (b.exitedBlock != 0) revert BidAlreadyExited();
-        if (!isGraduated) {
+        if (!_isGraduated) {
             if (block.number >= endBlock) return _exit(id, 0, 0);
             revert CannotPartiallyExitBidBeforeGraduation();
         }
@@ -676,10 +802,13 @@ contract MockCCA {
         }
     }
 
-    function checkpoint() external returns (ICCA.Checkpoint memory c) {}
+    function checkpoint() external returns (ICCA.Checkpoint memory c) {
+        checkpointed = true;
+        return c;
+    }
 
     function claimTokens(uint256 id) external {
-        if (block.number < claimBlock || !isGraduated) revert NotClaimable();
+        if (block.number < claimBlock || !_isGraduated) revert NotClaimable();
         ICCA.Bid storage b = _bids[id];
         if (b.exitedBlock == 0) revert NotClaimable();
         uint256 f = b.tokensFilled;
@@ -828,6 +957,7 @@ contract SettleThenSellHolder {
     uint256 id;
     bool armed;
     bool public sold;
+    bool public approved;
 
     constructor(CCABidRegistry r, OfferBook b) {
         reg = r;
@@ -846,12 +976,47 @@ contract SettleThenSellHolder {
     receive() external payable {
         if (armed && msg.sender != address(book)) {
             armed = false;
+            try reg.setApprovalForAll(address(book), true) {
+                approved = true;
+            } catch {
+                approved = false;
+            }
             try book.accept(id) {
                 sold = true;
             } catch {
                 sold = false;
             }
         }
+    }
+}
+
+contract LongReturnReceiver {
+    fallback() external {
+        assembly {
+            mstore(0, shl(224, 0x150b7a02))
+            mstore(32, 1)
+            return(0, 64)
+        }
+    }
+}
+
+contract ReentrantReceiver {
+    CCABidRegistry immutable reg;
+    address immutable attacker;
+    bool public reentered;
+
+    constructor(CCABidRegistry r, address a) {
+        reg = r;
+        attacker = a;
+    }
+
+    function onERC721Received(address, address, uint256 tokenId, bytes calldata) external returns (bytes4) {
+        try reg.transferFrom(address(this), attacker, tokenId) {
+            reentered = true;
+        } catch {
+            reentered = false;
+        }
+        return this.onERC721Received.selector;
     }
 }
 

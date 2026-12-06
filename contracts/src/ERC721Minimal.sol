@@ -15,6 +15,7 @@ abstract contract ERC721Minimal {
     error TokenDoesNotExist();
     error TransferToSelf();
     error ApprovalToSelf();
+    error Reentrancy();
 
     event Transfer(address indexed from, address indexed to, uint256 indexed tokenId);
     event Approval(address indexed owner, address indexed approved, uint256 indexed tokenId);
@@ -28,6 +29,15 @@ abstract contract ERC721Minimal {
     mapping(address => uint256) internal _balances;
     mapping(uint256 => address) internal _tokenApprovals;
     mapping(address => mapping(address => bool)) internal _operatorApprovals;
+
+    uint256 private _locked;
+
+    modifier nonReentrant() {
+        if (_locked != 0) revert Reentrancy();
+        _locked = 1;
+        _;
+        _locked = 0;
+    }
 
     constructor(string memory name_, string memory symbol_) {
         name = name_;
@@ -56,7 +66,7 @@ abstract contract ERC721Minimal {
     }
 
     // ---------------------------------------------------------------- approvals
-    function approve(address to, uint256 tokenId) external {
+    function approve(address to, uint256 tokenId) external nonReentrant {
         address owner = ownerOf(tokenId);
         if (to == owner) revert ApprovalToSelf();
         if (msg.sender != owner && !_operatorApprovals[owner][msg.sender]) revert NotTokenOwnerOrApproved();
@@ -64,38 +74,26 @@ abstract contract ERC721Minimal {
         emit Approval(owner, to, tokenId);
     }
 
-    function setApprovalForAll(address operator, bool approved) external {
+    function setApprovalForAll(address operator, bool approved) external nonReentrant {
         if (operator == msg.sender) revert ApprovalToSelf();
         _operatorApprovals[msg.sender][operator] = approved;
         emit ApprovalForAll(msg.sender, operator, approved);
     }
 
-    function transferFrom(address from, address to, uint256 tokenId) public {
-        if (from != ownerOf(tokenId)) revert WrongFrom();
-        if (to == address(0)) revert InvalidReceiver();
-        if (from == to) revert TransferToSelf();
+    function transferFrom(address from, address to, uint256 tokenId) public nonReentrant {
         if (
             msg.sender != from && _tokenApprovals[tokenId] != msg.sender && !_operatorApprovals[from][msg.sender]
         ) revert NotTokenOwnerOrApproved();
-
-        _beforeTokenTransfer(from, to, tokenId);
-
-        delete _tokenApprovals[tokenId];
-        unchecked {
-            _balances[from]--;
-            _balances[to]++;
-        }
-        _owners[tokenId] = to;
-        emit Transfer(from, to, tokenId);
+        _transfer(from, to, tokenId);
     }
 
-    function safeTransferFrom(address from, address to, uint256 tokenId) public {
-        transferFrom(from, to, tokenId);
+    function safeTransferFrom(address from, address to, uint256 tokenId) public nonReentrant {
+        _transfer(from, to, tokenId);
         _checkOnERC721Received(to, from, tokenId, "");
     }
 
-    function safeTransferFrom(address from, address to, uint256 tokenId, bytes calldata data) external {
-        transferFrom(from, to, tokenId);
+    function safeTransferFrom(address from, address to, uint256 tokenId, bytes calldata data) external nonReentrant {
+        _transfer(from, to, tokenId);
         _checkOnERC721Received(to, from, tokenId, data);
     }
 
@@ -110,7 +108,7 @@ abstract contract ERC721Minimal {
         if (to.code.length == 0) return;
         (bool ok, bytes memory ret) =
             to.call(abi.encodeWithSelector(0x150b7a02, msg.sender, from, tokenId, data));
-        if (!ok || ret.length != 32 || bytes4(ret) != 0x150b7a02) revert InvalidReceiver();
+        if (!ok || ret.length < 32 || abi.decode(ret, (bytes4)) != bytes4(0x150b7a02)) revert InvalidReceiver();
     }
 
     function _beforeTokenTransfer(address from, address to, uint256 tokenId) internal virtual {}

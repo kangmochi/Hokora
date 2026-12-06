@@ -20,7 +20,7 @@ contract SpikeT is Test {
 
     uint128 constant SUPPLY = 1_000_000e18;
     uint64 constant DUR = 20;
-    uint256 constant FORK_BLOCK = 12266389;
+    uint256 constant FORK_BLOCK = 12279765;
 
     function setUp() public {
         vm.createSelectFork(vm.envString("SEPOLIA_RPC_URL"), FORK_BLOCK);

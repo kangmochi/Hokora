@@ -5,6 +5,7 @@ import {ERC721Minimal} from "./ERC721Minimal.sol";
 import {ICCA} from "./interfaces/ICCA.sol";
 import {BidPod} from "./BidPod.sol";
 import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
+import {SafeERC20Lite} from "./SafeERC20Lite.sol";
 
 /// @title CCABidRegistry
 /// @notice Single ERC-721 collection + marketplace entrypoint for claims on locked CCA bids.
@@ -52,10 +53,10 @@ contract CCABidRegistry is ERC721Minimal {
     error AuctionGraduated();
     error SettlementTooEarly();
     error CloneFailed();
-    error Reentrancy();
     error OnlyOwner();
     error InvalidAuction();
     error AuctionNotAllowed();
+    error WrongAuction();
 
     event PodAndBidCreated(uint256 indexed tokenId, address indexed pod, address indexed cca, uint256 bidId);
     event ClaimListed(uint256 indexed tokenId, address indexed seller, uint256 askPrice);
@@ -77,15 +78,6 @@ contract CCABidRegistry is ERC721Minimal {
 
     mapping(uint256 => Claim) public claims;
     mapping(address => bool) public allowedAuction;
-
-    uint256 private _locked;
-
-    modifier nonReentrant() {
-        if (_locked != 0) revert Reentrancy();
-        _locked = 1;
-        _;
-        _locked = 0;
-    }
 
     modifier onlyOwner() {
         if (msg.sender != OWNER) revert OnlyOwner();
@@ -115,6 +107,8 @@ contract CCABidRegistry is ERC721Minimal {
         nonReentrant
         returns (uint256 tokenId, address pod, uint256 bidId)
     {
+        if (amount == 0) revert IncorrectPayment();
+        if (cca.code.length == 0) revert InvalidAuction();
         if (!allowedAuction[cca]) revert AuctionNotAllowed();
         if (CURRENCY == address(0)) {
             if (msg.value != amount) revert IncorrectPayment();
@@ -133,7 +127,7 @@ contract CCABidRegistry is ERC721Minimal {
         if (CURRENCY == address(0)) {
             BidPod(payable(pod)).depositNative{value: amount}();
         } else {
-            SafeTransferLib.safeTransferFrom(CURRENCY, msg.sender, pod, amount);
+            SafeERC20Lite.safeTransferFrom(CURRENCY, msg.sender, pod, amount);
         }
 
         bidId = BidPod(payable(pod)).submitWrappedBid(maxPriceQ96, amount, hookData);
@@ -147,7 +141,7 @@ contract CCABidRegistry is ERC721Minimal {
 
     // ------------------------------------------------------------------ marketplace
 
-    function list(uint256 tokenId, uint256 askPrice) external {
+    function list(uint256 tokenId, uint256 askPrice) external nonReentrant {
         Claim storage c = claims[tokenId];
         if (c.state != ClaimState.Active) revert ClaimNotActive();
         if (ownerOf(tokenId) != msg.sender) revert NotClaimOwner();
@@ -159,7 +153,7 @@ contract CCABidRegistry is ERC721Minimal {
         emit ClaimListed(tokenId, msg.sender, askPrice);
     }
 
-    function cancelListing(uint256 tokenId) external {
+    function cancelListing(uint256 tokenId) external nonReentrant {
         Claim storage c = claims[tokenId];
         if (c.state != ClaimState.Active) revert ClaimNotActive();
         if (ownerOf(tokenId) != msg.sender) revert NotClaimOwner();
@@ -173,6 +167,20 @@ contract CCABidRegistry is ERC721Minimal {
 
     /// @notice Atomic purchase: check slippage, move currency to the seller, move the NFT.
     function buyBidClaim(uint256 tokenId, uint256 maxAskPrice) external payable nonReentrant {
+        _buyBidClaim(tokenId, maxAskPrice);
+    }
+
+    /// @notice Same purchase, pinned to the auction the buyer expects.
+    function buyBidClaim(uint256 tokenId, uint256 maxAskPrice, address expectedCca)
+        external
+        payable
+        nonReentrant
+    {
+        if (BidPod(payable(claims[tokenId].pod)).cca() != expectedCca) revert WrongAuction();
+        _buyBidClaim(tokenId, maxAskPrice);
+    }
+
+    function _buyBidClaim(uint256 tokenId, uint256 maxAskPrice) internal {
         Claim storage c = claims[tokenId];
         if (c.state != ClaimState.Active) revert ClaimNotActive();
         if (!c.listed) revert ClaimNotListed();
@@ -189,7 +197,7 @@ contract CCABidRegistry is ERC721Minimal {
             if (msg.value != price) revert IncorrectPayment();
         } else {
             if (msg.value != 0) revert WrongCurrency();
-            SafeTransferLib.safeTransferFrom(CURRENCY, msg.sender, seller, price);
+            SafeERC20Lite.safeTransferFrom(CURRENCY, msg.sender, seller, price);
         }
 
         // effects before the NFT transfer (which may call the receiver hook)
@@ -211,6 +219,9 @@ contract CCABidRegistry is ERC721Minimal {
     function exit(uint256 tokenId, uint64 lastFullyFilledCheckpointBlock, uint64 outbidBlock) external nonReentrant {
         Claim storage c = claims[tokenId];
         if (c.state != ClaimState.Active) revert AlreadyExited();
+        if (block.number < ICCA(BidPod(payable(c.pod)).cca()).endBlock() && msg.sender != ownerOf(tokenId)) {
+            revert NotClaimOwner();
+        }
 
         c.state = ClaimState.ExitedAwaitingClaim;
         c.listed = false;
@@ -243,8 +254,9 @@ contract CCABidRegistry is ERC721Minimal {
         if (c.state != ClaimState.Active) revert AlreadyExited();
 
         address cca = BidPod(payable(c.pod)).cca();
-        if (ICCA(cca).isGraduated()) revert AuctionGraduated();
         if (block.number < ICCA(cca).endBlock()) revert SettlementTooEarly();
+        ICCA(cca).checkpoint();
+        if (ICCA(cca).isGraduated()) revert AuctionGraduated();
 
         address holder = ownerOf(tokenId);
         c.state = ClaimState.Refunded;

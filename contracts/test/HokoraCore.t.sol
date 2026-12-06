@@ -7,6 +7,7 @@ import {AuctionParameters} from "cca/src/interfaces/IContinuousClearingAuction.s
 import {CCABidVaultFactory} from "../src/CCABidVaultFactory.sol";
 import {CCABidRegistry} from "../src/CCABidRegistry.sol";
 import {BidPod} from "../src/BidPod.sol";
+import {ERC721Minimal} from "../src/ERC721Minimal.sol";
 
 /// @title Hokora fork suite — blueprint v2.1 §10 plus the audit's griefing / stale-listing cases.
 /// @notice The CCA fixture mirrors the upstream harness (AuctionBaseTest): 1000e18 supply,
@@ -33,7 +34,7 @@ contract HokoraCoreTest is Test {
     uint256 constant AUCTION_DURATION = 100;
     uint256 constant CLAIM_BLOCK_OFFSET = 10;
     uint24 constant MPS_1_PERCENT = 100_000;
-    uint256 constant FORK_BLOCK = 12266389;
+    uint256 constant FORK_BLOCK = 12279765;
 
     function setUp() public {
         vm.createSelectFork(vm.envString("SEPOLIA_RPC_URL"), FORK_BLOCK);
@@ -92,8 +93,15 @@ contract HokoraCoreTest is Test {
     }
 
     function _createClaim(uint256 maxPrice, uint128 amount) internal returns (uint256 tokenId, address payable pod) {
-        vm.deal(seller, amount);
-        vm.prank(seller);
+        return _createClaimFor(seller, maxPrice, amount);
+    }
+
+    function _createClaimFor(address who, uint256 maxPrice, uint128 amount)
+        internal
+        returns (uint256 tokenId, address payable pod)
+    {
+        vm.deal(who, amount);
+        vm.prank(who);
         address podRaw;
         (tokenId, podRaw,) = registry.createPodAndBid{value: amount}(address(auction), maxPrice, amount, bytes(""));
         pod = payable(podRaw);
@@ -474,6 +482,111 @@ contract HokoraCoreTest is Test {
 
     // ---------------------------------------------------------------- views
 
+    /// 21. Both safeTransferFrom overloads enforce the ERC-721 receiver selector.
+    function test_21_safeTransfer_receiverChecks() public {
+        (uint256 tokenId,) = _createClaim(tickNumberToPriceX96(2), 1 ether);
+        StandardReceiver receiver = new StandardReceiver();
+
+        vm.prank(seller);
+        registry.safeTransferFrom(seller, address(receiver), tokenId);
+        assertEq(registry.ownerOf(tokenId), address(receiver));
+
+        SilentFallback sink = new SilentFallback();
+        vm.prank(address(receiver));
+        vm.expectRevert(ERC721Minimal.InvalidReceiver.selector);
+        registry.safeTransferFrom(address(receiver), address(sink), tokenId, hex"01");
+        assertEq(registry.ownerOf(tokenId), address(receiver));
+    }
+
+    /// 22. A payout callback cannot re-enter ERC-721 approvals or transfers during finalize.
+    function test_22_finalizeCallback_cannotReenterTransferOrApproval() public {
+        _rivalBid(tickNumberToPriceX96(2), inputAmountForTokens(200e18, tickNumberToPriceX96(2)));
+        CallbackHolder holder = new CallbackHolder(registry);
+        (uint256 tokenId, address payable pod) = _createClaimFor(
+            address(holder), tickNumberToPriceX96(4), inputAmountForTokens(900e18, tickNumberToPriceX96(4))
+        );
+        uint256 bidId = BidPod(pod).bidId();
+
+        _endAuction();
+        registry.exit(tokenId, uint64(auction.bids(bidId).startBlock), 0);
+        _openClaims();
+        holder.arm(tokenId);
+        registry.finalize(tokenId);
+
+        assertFalse(holder.transferSucceeded());
+        assertFalse(holder.approvalSucceeded());
+    }
+
+    /// 23. The same cross-function reentrancy guard applies to refund callbacks.
+    function test_23_withdrawCallback_cannotReenterTransferOrApproval() public {
+        auction = _deployAuction(type(uint128).max);
+        factory = new CCABidVaultFactory(address(0));
+        registry = CCABidRegistry(payable(factory.REGISTRY()));
+        factory.setAuctionAllowed(address(auction), true);
+
+        CallbackHolder holder = new CallbackHolder(registry);
+        (uint256 tokenId,) = _createClaimFor(address(holder), tickNumberToPriceX96(2), 5 ether);
+        _endAuction();
+        holder.arm(tokenId);
+        registry.withdraw(tokenId);
+
+        assertFalse(holder.transferSucceeded());
+        assertFalse(holder.approvalSucceeded());
+    }
+
+    /// 24. Mid-auction exit is owner-only; after endBlock outsiders may trigger it.
+    function test_24_midAuctionExit_ownerOnly_andPostEndPermissionless() public {
+        (uint256 tokenId, address payable pod) =
+            _createClaim(tickNumberToPriceX96(2), inputAmountForTokens(1e18, tickNumberToPriceX96(2)));
+        uint256 bidId = BidPod(pod).bidId();
+        (uint256 tokenId2,) =
+            _createClaim(tickNumberToPriceX96(4), inputAmountForTokens(1e18, tickNumberToPriceX96(4)));
+        uint64 lastFull = uint64(auction.bids(bidId).startBlock + 1);
+        uint64 outbid = lastFull + 1;
+
+        vm.roll(vm.getBlockNumber() + 1);
+        _rivalBid(tickNumberToPriceX96(3), inputAmountForTokens(SUPPLY, tickNumberToPriceX96(3)));
+        vm.roll(vm.getBlockNumber() + 1);
+        auction.checkpoint();
+
+        vm.prank(outsider);
+        vm.expectRevert(CCABidRegistry.NotClaimOwner.selector);
+        registry.exit(tokenId, lastFull, outbid);
+
+        vm.prank(seller);
+        registry.exit(tokenId, lastFull, outbid);
+        assertEq(uint256(_state(tokenId)), uint256(CCABidRegistry.ClaimState.ExitedAwaitingClaim));
+
+        _endAuction();
+        vm.prank(outsider);
+        registry.exit(tokenId2, lastFull, 0);
+        assertEq(uint256(_state(tokenId2)), uint256(CCABidRegistry.ClaimState.ExitedAwaitingClaim));
+    }
+
+    /// 25. exit() performs the final checkpoint itself when the auction has ended.
+    function test_25_exitAfterEnd_withoutManualCheckpoint_succeeds() public {
+        (uint256 tokenId, uint256 bidId) = _scenarioClaimAboveClearing();
+        vm.roll(block.number + AUCTION_DURATION);
+
+        registry.exit(tokenId, uint64(auction.bids(bidId).startBlock), 0);
+        assertEq(uint256(_state(tokenId)), uint256(CCABidRegistry.ClaimState.ExitedAwaitingClaim));
+        assertTrue(BidPod(payable(registry.podOf(tokenId))).exited());
+    }
+
+    /// 26. Buyers can pin a purchase to the expected CCA and reject counterfeit pods.
+    function test_26_threeArgBuy_wrongAuction_reverts() public {
+        (uint256 tokenId,) = _createClaim(tickNumberToPriceX96(2), 1 ether);
+        vm.prank(seller);
+        registry.list(tokenId, 1 ether);
+
+        vm.deal(buyer, 1 ether);
+        vm.prank(buyer);
+        vm.expectRevert(CCABidRegistry.WrongAuction.selector);
+        registry.buyBidClaim{value: 1 ether}(tokenId, 1 ether, makeAddr("wrongCCA"));
+    }
+
+    // ---------------------------------------------------------------- views
+
     function _state(uint256 tokenId) internal view returns (CCABidRegistry.ClaimState st) {
         (,,, st,) = registry.claims(tokenId);
     }
@@ -544,5 +657,43 @@ contract ReentrantBuyer {
                 reentrySucceeded = false;
             }
         }
+    }
+}
+
+contract StandardReceiver {
+    function onERC721Received(address, address, uint256, bytes calldata) external pure returns (bytes4) {
+        return this.onERC721Received.selector;
+    }
+}
+
+contract SilentFallback {
+    fallback() external {}
+}
+
+contract CallbackHolder {
+    CCABidRegistry immutable reg;
+    uint256 tokenId;
+    bool armed;
+    bool public transferSucceeded;
+    bool public approvalSucceeded;
+
+    constructor(CCABidRegistry r) {
+        reg = r;
+    }
+
+    function arm(uint256 id) external {
+        tokenId = id;
+        armed = true;
+    }
+
+    receive() external payable {
+        if (!armed) return;
+        armed = false;
+        try reg.transferFrom(address(this), address(0xBEEF), tokenId) {
+            transferSucceeded = true;
+        } catch {}
+        try reg.setApprovalForAll(address(0xBEEF), true) {
+            approvalSucceeded = true;
+        } catch {}
     }
 }

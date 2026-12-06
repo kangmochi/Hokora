@@ -3,6 +3,7 @@ pragma solidity 0.8.26;
 
 import {ICCA, IERC20Minimal} from "./interfaces/ICCA.sol";
 import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
+import {SafeERC20Lite} from "./SafeERC20Lite.sol";
 import {IPermit2} from "permit2/src/interfaces/IPermit2.sol";
 
 /// @title BidPod
@@ -26,6 +27,7 @@ contract BidPod {
     error NotExited();
     error FinalizeTooEarly();
     error BidAlreadyWithdrawn();
+    error InvalidBidOwner();
     error NothingToSweep();
 
     /// @notice The registry that owns this pod's lifecycle.
@@ -37,6 +39,7 @@ contract BidPod {
 
     bool public exited;
     bool public finalized;
+    bool public bidSubmitted;
 
     /// @notice `tokensFilled` as the CCA reported it during exit. Verification data only.
     uint256 public cachedTokensFilled;
@@ -48,7 +51,9 @@ contract BidPod {
         _;
     }
 
-    constructor() {}
+    constructor() {
+        registry = address(1);
+    }
 
     /// @notice Accepts the currency escrow from the registry and refunds from the CCA.
     /// @dev Both calls are expected; nothing else may send value here.
@@ -83,16 +88,18 @@ contract BidPod {
         onlyRegistry
         returns (uint256)
     {
-        if (bidId != 0) revert BidAlreadyWithdrawn();
+        if (bidSubmitted) revert BidAlreadyWithdrawn();
+        bidSubmitted = true;
         if (address(currency) == address(0)) {
             bidId = ICCA(cca).submitBid{value: amount}(maxPriceQ96, amount, address(this), hookData);
         } else {
-            SafeTransferLib.safeApproveWithRetry(address(currency), PERMIT2, amount);
+            SafeERC20Lite.safeApprove(address(currency), PERMIT2, amount);
             IPermit2(PERMIT2).approve(
                 address(currency), cca, uint160(amount), uint48(block.timestamp + 1 hours)
             );
             bidId = ICCA(cca).submitBid(maxPriceQ96, amount, address(this), hookData);
         }
+        if (ICCA(cca).bids(bidId).owner != address(this)) revert InvalidBidOwner();
         return bidId;
     }
 
@@ -115,6 +122,7 @@ contract BidPod {
         // An outsider may have exited (or exited and claimed) at the CCA already. Never call the
         // CCA exit twice: it would revert and permanently lock the claim.
         if (bid.exitedBlock == 0) {
+            c.checkpoint();
             // Graduated: exitBid requires maxPrice > clearingPrice strictly; otherwise the partial
             // (outbid) path applies. Not graduated: exitBid performs the full refund.
             if (c.isGraduated()) {
@@ -159,7 +167,7 @@ contract BidPod {
         address tokenAddr = c.token();
         tokensOut = IERC20Minimal(tokenAddr).balanceOf(address(this));
         if (tokensOut > 0) {
-            SafeTransferLib.safeTransfer(tokenAddr, holder, tokensOut);
+            SafeERC20Lite.safeTransfer(tokenAddr, holder, tokensOut);
         }
 
         if (address(currency) == address(0)) {
@@ -170,7 +178,7 @@ contract BidPod {
         } else {
             currencyOut = currency.balanceOf(address(this));
             if (currencyOut > 0) {
-                SafeTransferLib.safeTransfer(address(currency), holder, currencyOut);
+                SafeERC20Lite.safeTransfer(address(currency), holder, currencyOut);
             }
         }
 
