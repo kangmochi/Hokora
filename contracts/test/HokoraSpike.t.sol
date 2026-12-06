@@ -20,10 +20,12 @@ contract SpikeT is Test {
 
     uint128 constant SUPPLY = 1_000_000e18;
     uint64 constant DUR = 20;
-    uint256 constant FORK_BLOCK = 12279765;
 
     function setUp() public {
-        vm.createSelectFork(vm.envString("SEPOLIA_RPC_URL"), FORK_BLOCK);
+        string memory rpc = vm.envString("SEPOLIA_RPC_URL");
+        uint256 forkBlock = vm.envOr("FORK_BLOCK", uint256(0));
+        if (forkBlock == 0) vm.createSelectFork(rpc);
+        else vm.createSelectFork(rpc, forkBlock);
         token = new MockERC20();
         auction = _deploy(1);
     }
@@ -66,7 +68,7 @@ contract SpikeT is Test {
         _bid(cover, 2e15, 400 ether); // anchors clearing price at 2e15
         uint256 podBid = _bid(pod, 3e15, 100 ether);
 
-        vm.roll(block.number + DUR);
+        vm.roll(vm.getBlockNumber() + DUR);
         auction.checkpoint();
         assertTrue(auction.isGraduated(), "must graduate");
         assertEq(auction.bids(podBid).tokensFilled, 0, "pre-exit fill is 0 (post-exit read is required)");
@@ -77,7 +79,7 @@ contract SpikeT is Test {
         uint256 filled = auction.bids(podBid).tokensFilled;
         assertGt(filled, 0, "tokensFilled readable after exit");
 
-        vm.roll(block.number + 10);
+        vm.roll(vm.getBlockNumber() + 10);
         auction.checkpoint(); // end-block checkpoint required before claiming
 
         uint256 before = token.balanceOf(pod);
@@ -94,13 +96,13 @@ contract SpikeT is Test {
         _bid(cover, 2e15, 400 ether);
         uint256 podBid = _bid(pod, 3e15, 100 ether);
 
-        vm.roll(block.number + DUR);
+        vm.roll(vm.getBlockNumber() + DUR);
         auction.checkpoint();
 
         vm.prank(outsider);
         auction.exitPartiallyFilledBid(podBid, uint64(auction.bids(podBid).startBlock), 0);
 
-        vm.roll(block.number + 10);
+        vm.roll(vm.getBlockNumber() + 10);
         auction.checkpoint();
         vm.prank(outsider);
         auction.claimTokens(podBid);
@@ -119,9 +121,9 @@ contract SpikeT is Test {
         _bid(cover, 2e15, 400 ether);
         uint256 podBid = _bid(pod, 3e15, 100 ether);
 
-        vm.roll(block.number + DUR);
+        vm.roll(vm.getBlockNumber() + DUR);
         auction.checkpoint();
-        vm.roll(block.number + 10);
+        vm.roll(vm.getBlockNumber() + 10);
         auction.checkpoint();
 
         // 1) claim before exit is impossible
@@ -147,7 +149,7 @@ contract SpikeT is Test {
         auction = _deploy(type(uint128).max);
         uint256 podBid = _bid(pod, 3e15, 5 ether);
 
-        vm.roll(block.number + DUR);
+        vm.roll(vm.getBlockNumber() + DUR);
         auction.checkpoint();
         assertFalse(auction.isGraduated(), "must not graduate");
 

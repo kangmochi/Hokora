@@ -34,10 +34,12 @@ contract HokoraCoreTest is Test {
     uint256 constant AUCTION_DURATION = 100;
     uint256 constant CLAIM_BLOCK_OFFSET = 10;
     uint24 constant MPS_1_PERCENT = 100_000;
-    uint256 constant FORK_BLOCK = 12279765;
 
     function setUp() public {
-        vm.createSelectFork(vm.envString("SEPOLIA_RPC_URL"), FORK_BLOCK);
+        string memory rpc = vm.envString("SEPOLIA_RPC_URL");
+        uint256 forkBlock = vm.envOr("FORK_BLOCK", uint256(0));
+        if (forkBlock == 0) vm.createSelectFork(rpc);
+        else vm.createSelectFork(rpc, forkBlock);
         token = new MockERC20();
         auction = _deployAuction(1);
         factory = new CCABidVaultFactory(address(0)); // native ETH market
@@ -108,12 +110,12 @@ contract HokoraCoreTest is Test {
     }
 
     function _endAuction() internal {
-        vm.roll(block.number + AUCTION_DURATION);
+        vm.roll(vm.getBlockNumber() + AUCTION_DURATION);
         auction.checkpoint();
     }
 
     function _openClaims() internal {
-        vm.roll(block.number + AUCTION_DURATION + CLAIM_BLOCK_OFFSET);
+        vm.roll(vm.getBlockNumber() + AUCTION_DURATION + CLAIM_BLOCK_OFFSET);
         auction.checkpoint();
     }
 
@@ -440,7 +442,7 @@ contract HokoraCoreTest is Test {
         (uint256 tokenId, uint256 bidId) = _scenarioClaimAboveClearing();
 
         // end the auction but do NOT checkpoint afterwards
-        vm.roll(block.number + AUCTION_DURATION);
+        vm.roll(vm.getBlockNumber() + AUCTION_DURATION);
         auction.checkpoint(); // the exit path needs the final checkpoint to be computable
         registry.exit(tokenId, uint64(auction.bids(bidId).startBlock), 0);
 
@@ -566,7 +568,7 @@ contract HokoraCoreTest is Test {
     /// 25. exit() performs the final checkpoint itself when the auction has ended.
     function test_25_exitAfterEnd_withoutManualCheckpoint_succeeds() public {
         (uint256 tokenId, uint256 bidId) = _scenarioClaimAboveClearing();
-        vm.roll(block.number + AUCTION_DURATION);
+        vm.roll(vm.getBlockNumber() + AUCTION_DURATION);
 
         registry.exit(tokenId, uint64(auction.bids(bidId).startBlock), 0);
         assertEq(uint256(_state(tokenId)), uint256(CCABidRegistry.ClaimState.ExitedAwaitingClaim));

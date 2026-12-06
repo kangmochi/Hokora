@@ -19,26 +19,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Init pinned submodules
-        run: |
-          git config --global url."https://github.com/".insteadOf "git@github.com:"
-          git submodule update --init contracts/lib/cca contracts/lib/forge-std
-          git -C contracts/lib/cca submodule update --init \
-            lib/blocknumberish \
-            lib/liquidity-launcher \
-            lib/openzeppelin-contracts \
-            lib/permit2 \
-            lib/solady \
-            lib/v4-periphery
-          git -C contracts/lib/cca/lib/v4-periphery submodule update --init lib/v4-core
       - uses: foundry-rs/foundry-toolchain@v1
         with:
           version: stable
+      - name: Install pinned Foundry libraries
+        run: bash install.sh
       - name: Run Sepolia fork tests
         working-directory: contracts
         env:
-          SEPOLIA_RPC_URL: ${{ vars.SEPOLIA_RPC_URL || 'https://sepolia.gateway.tenderly.co' }}
-        run: forge test --match-path test/HokoraCore.t.sol --fork-url "$SEPOLIA_RPC_URL"
+          SEPOLIA_RPC_URL: ${{ vars.SEPOLIA_RPC_URL || 'https://gateway.tenderly.co/public/sepolia' }}
+        run: |
+          forge test --match-path test/HokoraCore.t.sol --fork-url "$SEPOLIA_RPC_URL"
+          forge test --match-path test/HokoraSpike.t.sol --fork-url "$SEPOLIA_RPC_URL"
       - name: Run audit regression tests
         working-directory: contracts
         run: forge test --match-path test/AuditPoC.t.sol

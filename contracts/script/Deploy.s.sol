@@ -47,7 +47,6 @@ contract Deploy is Script {
 
         // 3. CCA auction through the canonical factory
         uint64 start = uint64(block.number + 8); // Sepolia broadcast latency: never start in the past
-        uint64 half = AUCTION_BLOCKS / 2;
         AuctionParameters memory p = AuctionParameters({
             currency: address(0), // native ETH
             tokensRecipient: deployer,
