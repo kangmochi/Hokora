@@ -375,7 +375,7 @@ export function LandingPage({ snapshot, rpcError, onLaunchApp }: LandingPageProp
                   >
                     <div>
                       <div style={{ color: 'var(--muted)' }}>SEPOLIA POD</div>
-                      <div className="text-sm font-semibold mt-0.5">0x43ee...C2fe</div>
+                      <div className="text-sm font-semibold mt-0.5">0xb2e7...ed62</div>
                     </div>
                     <div>
                       <div style={{ color: 'var(--muted)' }}>

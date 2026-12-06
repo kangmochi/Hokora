@@ -768,7 +768,7 @@ export function AppDashboard({
               style={{ background: 'var(--amber-soft)', color: 'var(--amber)' }}
             >
               Sepolia Auction #1 ({shortAddr(CONTRACTS.auction)}) ended at block #
-              {snapshot ? snapshot.endBlock.toLocaleString() : '12,267,490'}. Paste an open Sepolia
+              {snapshot ? snapshot.endBlock.toLocaleString() : '12,279,897'}. Paste an open Sepolia
               Uniswap CCA v2.1.0 auction address below, or switch to Demo mode to test gas-free.
             </div>
           )}
