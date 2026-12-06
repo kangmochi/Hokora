@@ -22,7 +22,7 @@ npm install
 
 ```bash
 npx tsx src/seller.ts     <auction> <registry> [maxPriceQ96] [amountWei] [askPriceWei]
-npx tsx src/buyer.ts      <registry> <maxAskPriceWei> <budgetWei> [maxTokenId]
+npx tsx src/buyer.ts      <auction> <registry> [maxAskPriceWei] [budgetWei] [maxTokenId]
 npx tsx src/settlement.ts <auction> <registry> <tokenId>
 npx tsx src/e2e.ts        <auction> <registry> [out.json]
 ```
@@ -36,7 +36,8 @@ npx tsx src/e2e.ts        <auction> <registry> [out.json]
 - **Buyer policy is on-chain anchored.** Before signing, the buyer reads the pod's CCA and bid,
   requires the registry's `allowedAuction(cca)`, checks `bid.owner == pod`, validates the Q96 amount
   and max price, rejects `askPrice > bid amount`, skips self-purchases, and requires an unexited bid
-  inside the auction window. It only buys native-ETH registries and passes the exact ask as slippage.
+  inside the auction window. It only buys native-ETH registries, requires the pod's CCA to match the
+  requested auction, and passes the exact ask plus expected CCA to the 3-arg `buyBidClaim` overload.
 - **Budget cap is enforced locally.** The buyer's spend limit is checked before signing and is not
   an on-chain guarantee.
 - **finalize is self-sufficient.** `BidPod.finalize` checkpoints internally before `claimTokens`,

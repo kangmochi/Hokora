@@ -2,7 +2,7 @@
 // per-purchase maxAskPrice and a local budget cap. The purchase is signed by a plain EOA, and the
 // budget cap is enforced BEFORE any transaction is sent.
 //
-// Usage: node src/buyer.ts <registry> <maxAskPriceWei> <budgetWei> [maxTokenId]
+// Usage: node src/buyer.ts <auction> <registry> [maxAskPriceWei] [budgetWei] [maxTokenId]
 import { zeroAddress } from 'viem';
 import {
   wallet, REGISTRY_ABI, POD_ABI, CCA_ABI, publicClient, getClaim, getBid,
@@ -10,12 +10,13 @@ import {
 } from './lib.ts';
 import { validateClaimBid } from './buyerPolicy.ts';
 
-const [registryArg, maxAskArg, budgetArg, maxIdArg] = process.argv.slice(2);
-if (!registryArg) {
-  console.error('usage: node src/buyer.ts <registry> <maxAskPriceWei> <budgetWei> [maxTokenId]');
+const [auctionArg, registryArg, maxAskArg, budgetArg, maxIdArg] = process.argv.slice(2);
+if (!auctionArg || !registryArg) {
+  console.error('usage: node src/buyer.ts <auction> <registry> [maxAskPriceWei] [budgetWei] [maxTokenId]');
   process.exit(1);
 }
 
+const auction = auctionArg as Address;
 const registry = registryArg as Address;
 const maxAskPrice = BigInt(maxAskArg ?? '300000000000000'); // 0.0003 ETH
 const budget = BigInt(budgetArg ?? '1000000000000000'); // 0.001 ETH overall
@@ -68,6 +69,10 @@ for (let tokenId = 1n; tokenId <= maxTokenId; tokenId++) {
       publicClient.readContract({ address: claim.pod, abi: POD_ABI, functionName: 'cca' }),
       publicClient.readContract({ address: claim.pod, abi: POD_ABI, functionName: 'exited' }),
     ]);
+    if (cca.toLowerCase() !== auction.toLowerCase()) {
+      log('buyer', `skip token ${tokenId}: pod CCA does not match requested auction`);
+      continue;
+    }
     const [bid, startBlock, endBlock, allowed, currentBlock] = await Promise.all([
       getBid(cca, bidId),
       publicClient.readContract({ address: cca, abi: CCA_ABI, functionName: 'startBlock' }),
@@ -92,7 +97,7 @@ for (let tokenId = 1n; tokenId <= maxTokenId; tokenId++) {
   try {
     const hash = await client.writeContract({
       address: registry, abi: REGISTRY_ABI, functionName: 'buyBidClaim',
-      args: [tokenId, claim.askPrice], value: claim.askPrice,
+      args: [tokenId, claim.askPrice, auction], value: claim.askPrice,
     });
     const rc = await publicClient.waitForTransactionReceipt({ hash });
     log('buyer', `purchased claim ${tokenId} for ${eth(claim.askPrice)}`, { tx: hash, status: rc.status });

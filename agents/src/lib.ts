@@ -41,6 +41,9 @@ export const REGISTRY_ABI = [
   { type: 'function', name: 'cancelListing', stateMutability: 'nonpayable', inputs: [{ name: 'tokenId', type: 'uint256' }], outputs: [] },
   { type: 'function', name: 'buyBidClaim', stateMutability: 'payable', inputs: [
     { name: 'tokenId', type: 'uint256' }, { name: 'maxAskPrice', type: 'uint256' }], outputs: [] },
+  { type: 'function', name: 'buyBidClaim', stateMutability: 'payable', inputs: [
+    { name: 'tokenId', type: 'uint256' }, { name: 'maxAskPrice', type: 'uint256' },
+    { name: 'expectedCca', type: 'address' }], outputs: [] },
   { type: 'function', name: 'exit', stateMutability: 'nonpayable', inputs: [
     { name: 'tokenId', type: 'uint256' }, { name: 'lastFullyFilledCheckpointBlock', type: 'uint64' },
     { name: 'outbidBlock', type: 'uint64' }], outputs: [] },

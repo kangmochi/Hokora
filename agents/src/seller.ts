@@ -31,14 +31,11 @@ const { request, result } = await publicClient.simulateContract({
 });
 const hash = await client.writeContract(request);
 const rc = await publicClient.waitForTransactionReceipt({ hash });
-void result;
+const [tokenId] = result;
 
 const created = rc.logs.find((l) => l.topics[0] && l.address.toLowerCase() === registry.toLowerCase());
 log('seller', `created claim tx ${hash}`, { status: rc.status, logCount: created ? rc.logs.length : 0 });
 
-const tokenId = await publicClient.readContract({
-  address: registry, abi: REGISTRY_ABI, functionName: 'podOf', args: [1n],
-}).then(() => 1n);
 const claim = await getClaim(registry, tokenId);
 const bidId = await publicClient.readContract({ address: claim.pod as Address, abi: [{ type: 'function', name: 'bidId', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] }] as const, functionName: 'bidId' });
 log('seller', `claim ${tokenId} pod ${claim.pod} bid ${bidId}`, { askEth: eth(askPrice) });
